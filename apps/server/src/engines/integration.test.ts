@@ -970,8 +970,7 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
                 "CONSTRAINT chk_esc CHECK (`e` <> 'q''r'))",
             );
             const design = await adapter.design(SCRATCH_DB, ref("m4_esc"));
-            // MariaDB generated columns are skipped: the builder writes NULL after STORED there.
-            const touched = fixture.engine === "mysql" ? ["d", "e", "g"] : ["d", "e"];
+            const touched = ["d", "e", "g"];
             const edited = commentOn(draftOf(design), ...touched);
             edited.checks = edited.checks.map((c) => ({ ...c, name: "chk_esc2" }));
             const reread = await applyAndReread(adapter, design, edited);

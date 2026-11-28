@@ -118,6 +118,17 @@ describe("design diff", () => {
     expect(diff(design, draftOf(design), ctx)).toEqual([]);
   });
 
+  test("a null auto-increment in the draft leaves the counter alone", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    draft.options = { ...draft.options, autoIncrement: null };
+    expect(diff(design, draft, ctx)).toEqual([]);
+    draft.options = { ...draft.options, autoIncrement: "500" };
+    expect(diff(design, draft, ctx)).toEqual([
+      { kind: "table_options", options: { autoIncrement: "500" } },
+    ]);
+  });
+
   test("type comparison is semantic", () => {
     const design = fixture();
     const draft = draftOf(design);

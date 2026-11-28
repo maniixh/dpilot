@@ -126,7 +126,9 @@ reads one `TableDesign`:
     column warns about them.
 - **Triggers:** name, timing, events, level, body, and the Postgres function and `WHEN`.
 - **`version`:** a hash of everything above except triggers and the live auto-increment
-  counter (`options.autoIncrement`, which moves on every insert) _(Dpilot's call)_. Triggers
+  counter (`options.autoIncrement`, which moves on every insert) _(Dpilot's call)_. For the
+  same reason a draft's `options.autoIncrement` is `null` unless the user typed a new value;
+  only a non-null value that differs from the current counter is applied. Triggers
   are applied one at a time, each carrying its own version (a hash of that trigger), so
   saving a trigger doesn't make an open draft stale. Applying a draft carries the version it
   started from. If the table no longer hashes to it, the server answers 409 `stale_design`,

@@ -143,6 +143,18 @@ function newColumn(name: string, extra: Partial<DraftColumn> = {}): DraftColumn 
 }
 
 describe("mysql ddl", () => {
+  test("generated columns state nullability on MySQL but not on MariaDB", () => {
+    const col = newColumn("g", {
+      generated: { kind: "stored", expression: "a + 1" },
+      nullable: true,
+    });
+    expect(columnDefinition(col, escapes, "mysql")).toBe(
+      "int GENERATED ALWAYS AS (a + 1) STORED NULL",
+    );
+    expect(columnDefinition(col, escapes, "mariadb")).toBe(
+      "int GENERATED ALWAYS AS (a + 1) STORED",
+    );
+  });
   test("an unchanged design builds nothing", () => {
     const design = fixture();
     expect(build(design, draftOf(design)).statements).toEqual([]);
@@ -357,6 +369,7 @@ describe("mysql ddl", () => {
     const text = columnDefinition(
       newColumn("b", { type: "varbinary(4)", default: { kind: "literal", text: "ab" } }),
       escapes,
+      "mysql",
     );
     expect(text).toBe("varbinary(4) NULL DEFAULT X'6162'");
   });
@@ -365,6 +378,7 @@ describe("mysql ddl", () => {
     const text = columnDefinition(
       newColumn("u", { type: "varchar(36)", default: { kind: "expression", sql: "uuid()" } }),
       escapes,
+      "mysql",
     );
     expect(text).toBe("varchar(36) NULL DEFAULT (uuid())");
   });
@@ -413,20 +427,20 @@ describe("mysql ddl quoting", () => {
       comment: hostile,
       default: { kind: "literal", text: hostile },
     });
-    expect(columnDefinition(col, escapes)).toBe(
+    expect(columnDefinition(col, escapes, "mysql")).toBe(
       "varchar(9) NULL DEFAULT 'a`b''c\"d\\\\e\nf' COMMENT 'a`b''c\"d\\\\e\nf'",
     );
-    expect(columnDefinition(col, plain)).toBe(
+    expect(columnDefinition(col, plain, "mysql")).toBe(
       "varchar(9) NULL DEFAULT 'a`b''c\"d\\e\nf' COMMENT 'a`b''c\"d\\e\nf'",
     );
     const trailing = newColumn("c", { comment: "x\\" });
-    expect(columnDefinition(trailing, escapes)).toBe("int NULL COMMENT 'x\\\\'");
+    expect(columnDefinition(trailing, escapes, "mysql")).toBe("int NULL COMMENT 'x\\\\'");
   });
 
   test("NUL is escaped under backslash escapes and refused otherwise", () => {
     const col = newColumn("c", { comment: "a\0b" });
-    expect(columnDefinition(col, escapes)).toBe("int NULL COMMENT 'a\\0b'");
-    expect(() => columnDefinition(col, plain)).toThrow(SchemaError);
+    expect(columnDefinition(col, escapes, "mysql")).toBe("int NULL COMMENT 'a\\0b'");
+    expect(() => columnDefinition(col, plain, "mysql")).toThrow(SchemaError);
     const nulName = fixture();
     const draft = draftOf(nulName);
     draft.columns.push(newColumn("a\0b"));
@@ -435,19 +449,19 @@ describe("mysql ddl quoting", () => {
 
   test("types come only from the canonical form, and quote-breaking enums are refused", () => {
     const enumCol = newColumn("e", { type: "ENUM( 'a' , 'b''c' )" });
-    expect(columnDefinition(enumCol, escapes)).toBe("enum('a','b''c') NULL");
+    expect(columnDefinition(enumCol, escapes, "mysql")).toBe("enum('a','b''c') NULL");
     const breaking = newColumn("e", { type: "enum('a\\')" });
-    expect(() => columnDefinition(breaking, escapes)).toThrow(SchemaError);
-    expect(() => columnDefinition(newColumn("x", { type: "int; DROP TABLE t" }), escapes)).toThrow(
-      SchemaError,
-    );
+    expect(() => columnDefinition(breaking, escapes, "mysql")).toThrow(SchemaError);
+    expect(() =>
+      columnDefinition(newColumn("x", { type: "int; DROP TABLE t" }), escapes, "mysql"),
+    ).toThrow(SchemaError);
   });
 
   test("collation, engine, ON UPDATE and auto-increment value reject non-words", () => {
     const bad = newColumn("c", { collation: "x; DROP TABLE t" });
-    expect(() => columnDefinition(bad, escapes)).toThrow(SchemaError);
+    expect(() => columnDefinition(bad, escapes, "mysql")).toThrow(SchemaError);
     const onUpdate = newColumn("c", { onUpdate: "1; DROP TABLE t" });
-    expect(() => columnDefinition(onUpdate, escapes)).toThrow(SchemaError);
+    expect(() => columnDefinition(onUpdate, escapes, "mysql")).toThrow(SchemaError);
     const design = fixture();
     const draft = draftOf(design);
     draft.options = { ...draft.options, engine: "InnoDB`; DROP" };

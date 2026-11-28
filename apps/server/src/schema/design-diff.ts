@@ -462,7 +462,10 @@ function changedOptions(before: TableOptions, after: TableOptions): Partial<Tabl
   const changed: Partial<TableOptions> = {};
   if (before.engine !== after.engine) changed.engine = after.engine;
   if (before.collation !== after.collation) changed.collation = after.collation;
-  if (before.autoIncrement !== after.autoIncrement) changed.autoIncrement = after.autoIncrement;
+  // The counter moves with every insert, so only an explicit new value counts; null leaves it alone.
+  if (after.autoIncrement !== null && before.autoIncrement !== after.autoIncrement) {
+    changed.autoIncrement = after.autoIncrement;
+  }
   return changed;
 }
 

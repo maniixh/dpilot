@@ -116,7 +116,11 @@ function onUpdateClause(column: DraftColumn): string | null {
 }
 
 /** Restates every attribute, so MODIFY never resets something the user did not touch. */
-export function columnDefinition(column: DraftColumn, mode: LiteralMode): string {
+export function columnDefinition(
+  column: DraftColumn,
+  mode: LiteralMode,
+  flavor: MysqlDdlContext["flavor"],
+): string {
   const type = typeText(column);
   const generated = column.generated;
   const parts = [type];
@@ -125,7 +129,8 @@ export function columnDefinition(column: DraftColumn, mode: LiteralMode): string
     const kind = generated.kind === "stored" ? "STORED" : "VIRTUAL";
     parts.push(`GENERATED ALWAYS AS (${raw(generated.expression)}) ${kind}`);
   }
-  parts.push(column.nullable ? "NULL" : "NOT NULL");
+  // MariaDB rejects NULL / NOT NULL on generated columns.
+  if (generated === null || flavor === "mysql") parts.push(column.nullable ? "NULL" : "NOT NULL");
   if (generated === null) {
     parts.push(defaultClause(column, mode, type) ?? "");
     parts.push(onUpdateClause(column) ?? "");
@@ -210,7 +215,7 @@ function createTable(ctx: MysqlDdlContext, draft: TableDraft): string {
   const lines: string[] = [];
   for (const column of draft.columns) {
     checkFeatures(column, ctx.features);
-    lines.push(`${ident(column.name)} ${columnDefinition(column, ctx.literal)}`);
+    lines.push(`${ident(column.name)} ${columnDefinition(column, ctx.literal, ctx.flavor)}`);
   }
   if (draft.primaryKey !== null) lines.push(primaryKeyClause(draft.primaryKey.columns));
   for (const index of draft.indexes) lines.push(indexClause(index));
@@ -286,7 +291,7 @@ function addColumnClauses(
     if (change.kind !== "alter_column") continue;
     checkFeatures(change.after, ctx.features);
     alteredTo.add(change.after.name);
-    const definition = `${columnDefinition(change.after, ctx.literal)}${position(change.after)}`;
+    const definition = `${columnDefinition(change.after, ctx.literal, ctx.flavor)}${position(change.after)}`;
     const from = [...renames].find(([, to]) => to === change.after.name)?.[0];
     clauses.push(
       from === undefined
@@ -300,7 +305,7 @@ function addColumnClauses(
     if (ctx.features.renameColumn || column === undefined) {
       clauses.push(`RENAME COLUMN ${ident(from)} TO ${ident(to)}`);
     } else {
-      const definition = columnDefinition(column, ctx.literal);
+      const definition = columnDefinition(column, ctx.literal, ctx.flavor);
       clauses.push(`CHANGE COLUMN ${ident(from)} ${ident(to)} ${definition}`);
     }
   }
@@ -340,7 +345,7 @@ function collectPhases(ctx: MysqlDdlContext, changes: readonly Change[]): Phases
   for (const change of changes) {
     if (change.kind !== "add_column") continue;
     checkFeatures(change.column, ctx.features);
-    const definition = columnDefinition(change.column, ctx.literal);
+    const definition = columnDefinition(change.column, ctx.literal, ctx.flavor);
     main.push(`ADD COLUMN ${ident(change.column.name)} ${definition}${position(change.column)}`);
   }
   for (const change of changes) {
