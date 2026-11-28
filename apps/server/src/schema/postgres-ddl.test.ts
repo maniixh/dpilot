@@ -76,8 +76,14 @@ function draftOf(design: TableDesign): TableDraft {
       ...rest,
       originalName: rest.name,
     })),
-    checks: design.checks.map((check) => ({ ...check, originalName: check.name })),
-    foreignKeys: design.foreignKeys.map((fk) => ({ ...fk, originalName: fk.name })),
+    checks: design.checks.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
+    foreignKeys: design.foreignKeys.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
   };
 }
 
@@ -254,7 +260,7 @@ describe("postgres ddl builder", () => {
 
   test("drops come first and mark destructive", () => {
     const design = fixture();
-    design.checks = [{ name: "chk", expression: "id > 0" }];
+    design.checks = [{ name: "chk", expression: "id > 0", editable: true, reason: null }];
     const preview = edit((draft) => {
       draft.checks = [];
       draft.columns = draft.columns.filter((c) => c.name !== "note");
@@ -318,6 +324,8 @@ describe("postgres ddl builder", () => {
         refColumns: ["id"],
         onDelete: "cascade",
         onUpdate: "no_action",
+        editable: true,
+        reason: null,
       },
     ];
     expect(createTableScript(design)).toBe(

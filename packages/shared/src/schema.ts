@@ -108,7 +108,9 @@ export const primaryKeyDesignSchema = z
 export type PrimaryKeyDesign = z.infer<typeof primaryKeyDesignSchema>;
 
 const checkFields = { name: nameSchema, expression: expressionSchema };
-export const checkDesignSchema = z.object(checkFields).strict();
+export const checkDesignSchema = z
+  .object({ ...checkFields, editable: z.boolean(), reason: z.string().nullable() })
+  .strict();
 export type CheckDesign = z.infer<typeof checkDesignSchema>;
 
 const foreignKeyFields = {
@@ -120,7 +122,9 @@ const foreignKeyFields = {
   onDelete: fkActionSchema,
   onUpdate: fkActionSchema,
 };
-export const foreignKeyDesignSchema = z.object(foreignKeyFields).strict();
+export const foreignKeyDesignSchema = z
+  .object({ ...foreignKeyFields, editable: z.boolean(), reason: z.string().nullable() })
+  .strict();
 export type ForeignKeyDesign = z.infer<typeof foreignKeyDesignSchema>;
 
 export const incomingForeignKeySchema = z

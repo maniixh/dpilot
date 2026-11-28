@@ -91,8 +91,14 @@ export function draftOf(design: TableDesign): TableDraft {
       ...rest,
       originalName: rest.name,
     })),
-    checks: design.checks.map((check) => ({ ...check, originalName: check.name })),
-    foreignKeys: design.foreignKeys.map((fk) => ({ ...fk, originalName: fk.name })),
+    checks: design.checks.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
+    foreignKeys: design.foreignKeys.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
   };
 }
 

@@ -71,7 +71,7 @@ function fixture(): TableDesign {
         reason: null,
       },
     ],
-    checks: [{ name: "chk_id", expression: "id > 0" }],
+    checks: [{ name: "chk_id", expression: "id > 0", editable: true, reason: null }],
     foreignKeys: [
       {
         name: "fk_user",
@@ -81,6 +81,8 @@ function fixture(): TableDesign {
         refColumns: ["id"],
         onDelete: "cascade",
         onUpdate: "no_action",
+        editable: true,
+        reason: null,
       },
     ],
     incomingForeignKeys: [],
@@ -106,8 +108,14 @@ function draftOf(design: TableDesign): TableDraft {
       ...rest,
       originalName: rest.name,
     })),
-    checks: design.checks.map((check) => ({ ...check, originalName: check.name })),
-    foreignKeys: design.foreignKeys.map((fk) => ({ ...fk, originalName: fk.name })),
+    checks: design.checks.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
+    foreignKeys: design.foreignKeys.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
   };
 }
 
