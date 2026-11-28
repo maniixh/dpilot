@@ -137,7 +137,10 @@ export type IncomingForeignKey = z.infer<typeof incomingForeignKeySchema>;
 const triggerFields = {
   name: nameSchema,
   timing: z.enum(["before", "after", "instead_of"]),
-  events: z.array(z.enum(["insert", "update", "delete", "truncate"])).min(1).max(4),
+  events: z
+    .array(z.enum(["insert", "update", "delete", "truncate"]))
+    .min(1)
+    .max(4),
   level: z.enum(["row", "statement"]),
   when: nullableExpressionSchema,
   body: expressionSchema,
