@@ -17,8 +17,10 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** The auto-increment counter moves with every insert, so it isn't part of the design. */
 export function designVersion(design: Omit<TableDesign, "version" | "triggers">): Promise<string> {
-  return sha256Hex(canonicalJson(design));
+  const stable = { ...design, options: { ...design.options, autoIncrement: null } };
+  return sha256Hex(canonicalJson(stable));
 }
 
 export function triggerVersion(trigger: Omit<TriggerDesign, "version">): Promise<string> {

@@ -9,6 +9,7 @@ import { createInstanceService } from "../instances/service.ts";
 import { bunSessionFactory } from "../query/bun-session.ts";
 import { createQueryService } from "../query/service.ts";
 import type { QueryService } from "../query/types.ts";
+import { diff } from "../schema/design-diff.ts";
 import type { SchemaAdapter } from "../schema/types.ts";
 import { openStore } from "../store/database.ts";
 import { createHistoryStore } from "../store/history.ts";
@@ -891,6 +892,203 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           await adapter.close();
         }
       });
+
+      const raw = async (...statements: string[]) => {
+        const client = bunSqlFactory(config(), SCRATCH_DB);
+        try {
+          for (const statement of statements) await client.execute(statement);
+        } finally {
+          await client.close();
+        }
+      };
+
+      const rawQuery = async (statement: string) => {
+        const client = bunSqlFactory(config(), SCRATCH_DB);
+        try {
+          return await client.query(statement);
+        } finally {
+          await client.close();
+        }
+      };
+
+      const commentOn = (draft: TableDraft, ...names: string[]): TableDraft => ({
+        ...draft,
+        columns: draft.columns.map((c) =>
+          names.includes(c.name) ? { ...c, comment: `edited ${c.name}` } : c,
+        ),
+      });
+
+      const rejection = (run: () => unknown): string => {
+        try {
+          run();
+        } catch (error) {
+          expect(error).toMatchObject({ code: "invalid_request" });
+          return String((error as Error).message);
+        }
+        throw new Error("expected an invalid_request");
+      };
+
+      if (!pg) {
+        test("keeps binary defaults when another attribute is edited", async () => {
+          const adapter = schemaAdapter();
+          try {
+            await raw(
+              "CREATE TABLE m4_bin (id INT PRIMARY KEY, b BINARY(3) DEFAULT 'ab', " +
+                "vb VARBINARY(10) DEFAULT 'xy')",
+            );
+            const design = await adapter.design(SCRATCH_DB, ref("m4_bin"));
+            const before = (name: string) => design.columns.find((c) => c.name === name);
+            expect(before("b")).toMatchObject({ editable: true });
+            // MariaDB reports binary defaults as a hex expression, which also round-trips.
+            if (fixture.engine === "mysql") {
+              expect(before("b")?.default).toEqual({ kind: "literal", text: "ab" });
+              expect(before("vb")?.default).toEqual({ kind: "literal", text: "xy" });
+            }
+            const reread = await applyAndReread(
+              adapter,
+              design,
+              commentOn(draftOf(design), "b", "vb"),
+            );
+            for (const name of ["b", "vb"]) {
+              const column = reread.columns.find((c) => c.name === name);
+              expect(column?.comment).toBe(`edited ${name}`);
+              expect(column?.default).toEqual(before(name)?.default ?? { kind: "none" });
+            }
+          } finally {
+            await adapter.close();
+          }
+        });
+
+        test("keeps expression defaults, generated columns and checks with quotes", async () => {
+          const adapter = schemaAdapter();
+          try {
+            await raw(
+              "CREATE TABLE m4_esc (id INT PRIMARY KEY, " +
+                "d VARCHAR(30) DEFAULT (concat('a', 'b')), " +
+                "e VARCHAR(30) DEFAULT 'z', " +
+                "g VARCHAR(60) GENERATED ALWAYS AS (concat(`e`, 'x''y')) STORED, " +
+                "CONSTRAINT chk_esc CHECK (`e` <> 'q''r'))",
+            );
+            const design = await adapter.design(SCRATCH_DB, ref("m4_esc"));
+            // MariaDB generated columns are skipped: the builder writes NULL after STORED there.
+            const touched = fixture.engine === "mysql" ? ["d", "e", "g"] : ["d", "e"];
+            const edited = commentOn(draftOf(design), ...touched);
+            edited.checks = edited.checks.map((c) => ({ ...c, name: "chk_esc2" }));
+            const reread = await applyAndReread(adapter, design, edited);
+            const get = (table: TableDesign, name: string) =>
+              table.columns.find((c) => c.name === name);
+            for (const name of touched) {
+              expect(get(reread, name)?.comment).toBe(`edited ${name}`);
+            }
+            expect(get(reread, "d")?.default).toEqual(
+              get(design, "d")?.default ?? { kind: "none" },
+            );
+            expect(get(reread, "g")?.generated).toEqual(get(design, "g")?.generated ?? null);
+            expect(JSON.stringify(get(reread, "g")?.generated)).toContain("x");
+            expect(reread.checks.map((c) => c.name)).toEqual(["chk_esc2"]);
+            expect(reread.checks[0]?.expression).toBe(design.checks[0]?.expression ?? "");
+            expect(reread.checks[0]?.expression).toContain("'");
+          } finally {
+            await adapter.close();
+          }
+        });
+
+        test("reads the live auto-increment counter without changing the version", async () => {
+          const adapter = schemaAdapter();
+          try {
+            await raw(
+              "CREATE TABLE m4_counter (id INT AUTO_INCREMENT PRIMARY KEY, v INT)",
+              "INSERT INTO m4_counter (v) VALUES (1)",
+            );
+            const design = await adapter.design(SCRATCH_DB, ref("m4_counter"));
+            expect(design.options.autoIncrement).toBe("2");
+            await raw("INSERT INTO m4_counter (v) VALUES (2), (3)");
+            const later = await adapter.design(SCRATCH_DB, ref("m4_counter"));
+            expect(later.options.autoIncrement).toBe("4");
+            expect(later.version).toBe(design.version);
+            const preview = await previewDraft(
+              adapter,
+              fixture.engine,
+              SCRATCH_DB,
+              design,
+              draftOf(design),
+            );
+            expect(preview.statements).toEqual([]);
+          } finally {
+            await adapter.close();
+          }
+        });
+      }
+
+      if (fixture.engine === "mariadb") {
+        test("locks a column with a column-level CHECK and keeps the check", async () => {
+          const adapter = schemaAdapter();
+          try {
+            await raw("CREATE TABLE m4_colcheck (id INT PRIMARY KEY, a INT CHECK (a > 0), b INT)");
+            const design = await adapter.design(SCRATCH_DB, ref("m4_colcheck"));
+            expect(design.columns.find((c) => c.name === "a")).toMatchObject({
+              editable: false,
+              reason: "Has a column-level CHECK; edit it in the SQL editor",
+            });
+            expect(design.checks).toEqual([]);
+            const userTypes = new Set<string>();
+            rejection(() =>
+              diff(design, commentOn(draftOf(design), "a"), { dialect: "mysql", userTypes }),
+            );
+            await applyAndReread(adapter, design, commentOn(draftOf(design), "b"));
+            const [counted] = await rawQuery(
+              "SELECT COUNT(*) AS total FROM information_schema.CHECK_CONSTRAINTS " +
+                "WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'm4_colcheck'",
+            );
+            expect(Number(counted?.total)).toBe(1);
+          } finally {
+            await adapter.close();
+          }
+        });
+      }
+
+      if (pg) {
+        test("reads constraints and indexes the builder can't rebuild as read-only", async () => {
+          const adapter = schemaAdapter();
+          try {
+            await raw(
+              "CREATE TABLE m4_pp (id INT PRIMARY KEY)",
+              "CREATE TABLE m4_odd (id INT PRIMARY KEY, pid INT, q INT, name VARCHAR(100), " +
+                "CONSTRAINT fk_def FOREIGN KEY (pid) REFERENCES m4_pp (id) DEFERRABLE INITIALLY DEFERRED, " +
+                "CONSTRAINT chk_ni CHECK (q > 0) NO INHERIT)",
+              "ALTER TABLE m4_odd ADD CONSTRAINT chk_nv CHECK (q < 100) NOT VALID",
+              'CREATE INDEX ic ON m4_odd (name COLLATE "C")',
+              "CREATE INDEX io ON m4_odd (q) WITH (fillfactor = 50)",
+              "CREATE INDEX ie ON m4_odd (lower(name) DESC)",
+              "CREATE INDEX iok ON m4_odd (q)",
+            );
+            const design = await adapter.design(SCRATCH_DB, ref("m4_odd"));
+            const flags = (items: { name: string; editable: boolean }[]) =>
+              Object.fromEntries(items.map((i) => [i.name, i.editable]));
+            expect(flags(design.foreignKeys)).toEqual({ fk_def: false });
+            expect(flags(design.checks)).toEqual({ chk_ni: false, chk_nv: false });
+            expect(flags(design.indexes)).toEqual({ ic: false, io: false, ie: false, iok: true });
+            const edited = commentOn(draftOf(design), "name");
+            await applyAndReread(adapter, design, edited);
+            const [row] = await rawQuery(
+              "SELECT (SELECT condeferrable FROM pg_constraint WHERE conname = 'fk_def') AS deferrable, " +
+                "(SELECT connoinherit FROM pg_constraint WHERE conname = 'chk_ni') AS noinherit, " +
+                "(SELECT convalidated FROM pg_constraint WHERE conname = 'chk_nv') AS validated",
+            );
+            expect(row).toMatchObject({ deferrable: true, noinherit: true, validated: false });
+            const userTypes = new Set<string>();
+            const changeFk = draftOf(design);
+            changeFk.foreignKeys = changeFk.foreignKeys.map((f) => ({ ...f, onDelete: "cascade" }));
+            rejection(() => diff(design, changeFk, { dialect: "postgres", userTypes }));
+            const dropAll = draftOf(design);
+            dropAll.foreignKeys = [];
+            dropAll.checks = [];
+            expect(diff(design, dropAll, { dialect: "postgres", userTypes })).toHaveLength(3);
+          } finally {
+            await adapter.close();
+          }
+        });
+      }
     });
   }
 

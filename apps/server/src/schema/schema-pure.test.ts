@@ -95,6 +95,17 @@ describe("designVersion", () => {
     expect(await designVersion(a)).not.toBe(await designVersion(design("y")));
     expect(await designVersion(a)).toMatch(/^[0-9a-f]{64}$/);
   });
+
+  test("ignores the live auto-increment counter but tracks the other options", async () => {
+    const counter = (autoIncrement: string | null) => ({
+      ...design("x"),
+      options: { engine: "InnoDB", collation: null, autoIncrement },
+    });
+    expect(await designVersion(counter("5"))).toBe(await designVersion(counter("9")));
+    expect(await designVersion(counter(null))).toBe(await designVersion(counter("9")));
+    const other = { ...counter("5"), options: { ...counter("5").options, engine: "MyISAM" } };
+    expect(await designVersion(other)).not.toBe(await designVersion(counter("5")));
+  });
 });
 
 describe("schemaFeatures", () => {

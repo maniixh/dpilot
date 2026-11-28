@@ -52,10 +52,10 @@ const INDEXES_SQL = (functional: boolean) =>
   "ORDER BY INDEX_NAME, SEQ_IN_INDEX";
 const CHECKS_SQL = (engine: MysqlEngine) =>
   engine === "mariadb"
-    ? "SELECT CONSTRAINT_NAME AS name, CHECK_CLAUSE AS expression " +
+    ? "SELECT CONSTRAINT_NAME AS name, CHECK_CLAUSE AS expression, `LEVEL` AS level " +
       "FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? " +
       "ORDER BY CONSTRAINT_NAME"
-    : "SELECT c.CONSTRAINT_NAME AS name, c.CHECK_CLAUSE AS expression " +
+    : "SELECT c.CONSTRAINT_NAME AS name, c.CHECK_CLAUSE AS expression, NULL AS level " +
       "FROM information_schema.CHECK_CONSTRAINTS c " +
       "JOIN information_schema.TABLE_CONSTRAINTS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA " +
       "AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' " +
@@ -110,7 +110,7 @@ const indexRow = z.object({
   expression: textish.nullable(),
   visible: textish.nullable(),
 });
-const checkRow = z.object({ name: textish, expression: textish });
+const checkRow = z.object({ name: textish, expression: textish, level: textish.nullable() });
 const foreignKeyRow = z.object({
   name: textish,
   fromSchema: textish,
@@ -179,6 +179,36 @@ function isQuoted(text: string): boolean {
   return text.length >= 2 && text.startsWith("'") && text.endsWith("'");
 }
 
+/** MySQL 8 backslash-escapes quotes and backslashes in the expressions it stores. */
+function unescapeMysql(text: string, engine: MysqlEngine): string {
+  return engine === "mysql" ? text.replace(/\\([\\'])/g, "$1") : text;
+}
+
+const BINARY_TYPES = new Set(["binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"]);
+const HEX_DEFAULT = /^0x[0-9a-f]*$/i;
+
+/** MySQL 8 reports a binary column's literal default as `0x...`; null when it isn't one. */
+function binaryDefaultBytes(row: MysqlColumnRow, engine: MysqlEngine): Uint8Array | null {
+  const raw = row.defaultValue;
+  const applies =
+    engine === "mysql" &&
+    raw !== null &&
+    BINARY_TYPES.has(row.dataType.toLowerCase()) &&
+    !/DEFAULT_GENERATED/i.test(row.extra) &&
+    HEX_DEFAULT.test(raw);
+  if (!applies) return null;
+  const digits = raw.length % 2 === 0 ? raw.slice(2) : `0${raw.slice(2)}`;
+  return Uint8Array.from(digits.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+}
+
+function decodeUtf8(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 export function mysqlDefault(row: MysqlColumnRow, engine: MysqlEngine): DefaultValue {
   const raw = row.defaultValue;
   // Neither server tells an implicit default from DEFAULT NULL, so both read as none.
@@ -191,35 +221,51 @@ export function mysqlDefault(row: MysqlColumnRow, engine: MysqlEngine): DefaultV
   }
   const timestamp = ["datetime", "timestamp"].includes(row.dataType.toLowerCase());
   if (/DEFAULT_GENERATED/i.test(row.extra) || (timestamp && CURRENT_TIMESTAMP.test(raw))) {
-    return { kind: "expression", sql: raw };
+    return { kind: "expression", sql: unescapeMysql(raw, engine) };
   }
-  return { kind: "literal", text: raw };
+  const bytes = binaryDefaultBytes(row, engine);
+  const text = bytes && decodeUtf8(bytes);
+  return { kind: "literal", text: text ?? raw };
 }
 
-function readOnlyReason(row: MysqlColumnRow, def: DefaultValue): string | null {
+function readOnlyReason(
+  row: MysqlColumnRow,
+  def: DefaultValue,
+  engine: MysqlEngine,
+): string | null {
   const dataType = row.dataType.toLowerCase();
   if (SPATIAL_TYPES.has(dataType)) return "Spatial columns can't be edited here.";
   if (/compressed/i.test(`${row.type} ${row.extra}`)) {
     return "Compressed columns can't be edited here.";
   }
   if (dataType === "bit" && def.kind === "literal") return "BIT defaults can't be edited here.";
+  const bytes = binaryDefaultBytes(row, engine);
+  if (bytes && decodeUtf8(bytes) === null) {
+    return "Has a binary default that isn't text; edit it in the SQL editor";
+  }
   if (!parseType("mysql", row.type, new Set()).ok) {
     return `The type ${row.type} isn't supported by the designer.`;
   }
   return null;
 }
 
-export function mysqlColumn(row: MysqlColumnRow, engine: MysqlEngine): ColumnDesign {
+const COLUMN_CHECK_REASON = "Has a column-level CHECK; edit it in the SQL editor";
+
+export function mysqlColumn(
+  row: MysqlColumnRow,
+  engine: MysqlEngine,
+  columnCheck = false,
+): ColumnDesign {
   const generatedKind = /\b(virtual|stored|persistent)\b/i.exec(row.extra)?.[1]?.toLowerCase();
   const generated =
     generatedKind && row.generation
       ? {
           kind: generatedKind === "virtual" ? ("virtual" as const) : ("stored" as const),
-          expression: row.generation,
+          expression: unescapeMysql(row.generation, engine),
         }
       : null;
   const def = mysqlDefault(row, engine);
-  const reason = readOnlyReason(row, def);
+  const reason = readOnlyReason(row, def, engine) ?? (columnCheck ? COLUMN_CHECK_REASON : null);
   return {
     name: row.name,
     type: row.type,
@@ -243,8 +289,8 @@ const INDEX_METHODS: Record<string, IndexDesign["method"]> = {
   SPATIAL: "spatial",
 };
 
-function indexPart(row: MysqlIndexRow): IndexPart {
-  if (row.column === null) return { expression: row.expression ?? "" };
+function indexPart(row: MysqlIndexRow, engine: MysqlEngine): IndexPart {
+  if (row.column === null) return { expression: unescapeMysql(row.expression ?? "", engine) };
   return {
     column: row.column,
     direction: row.collation === "D" ? "desc" : "asc",
@@ -260,10 +306,16 @@ function indexReason(rows: readonly MysqlIndexRow[]): string | null {
   if (method === "spatial") return "Spatial indexes can't be edited here.";
   if (first.visible?.toUpperCase() === "NO") return "Invisible indexes can't be edited here.";
   if (first.comment) return "Indexes with a comment can't be edited here.";
+  if (rows.some((row) => row.column === null && row.collation === "D")) {
+    return "Descending functional key parts can't be edited here.";
+  }
   return null;
 }
 
-export function mysqlKeys(rows: readonly MysqlIndexRow[]): {
+export function mysqlKeys(
+  engine: MysqlEngine,
+  rows: readonly MysqlIndexRow[],
+): {
   primaryKey: PrimaryKeyDesign | null;
   indexes: IndexDesign[];
 } {
@@ -283,7 +335,7 @@ export function mysqlKeys(rows: readonly MysqlIndexRow[]): {
       name,
       unique: first?.nonUnique === 0,
       method: INDEX_METHODS[first?.indexType.toUpperCase() ?? ""] ?? "btree",
-      parts: ordered.map(indexPart),
+      parts: ordered.map((row) => indexPart(row, engine)),
       predicate: null,
       fulltextConfig: null,
       editable: reason === null,
@@ -327,6 +379,8 @@ export function mysqlForeignKeys(rows: readonly MysqlForeignKeyRow[], db: string
       refColumns: group.map((row) => row.refColumn),
       onDelete: fkAction(first.onDelete),
       onUpdate: fkAction(first.onUpdate),
+      editable: true,
+      reason: null,
     });
   }
   return foreignKeys;
@@ -367,17 +421,46 @@ export function createMysqlSchemaAdapter(
     return serverVersion;
   };
 
-  async function checks(sql: SqlClient, db: string, ref: TableRef): Promise<CheckDesign[]> {
+  async function checks(
+    sql: SqlClient,
+    db: string,
+    ref: TableRef,
+  ): Promise<{ checks: CheckDesign[]; columnChecked: Set<string> }> {
     const features = schemaFeatures(engine, await versionOf(sql));
-    if (!features.checks) return [];
+    const columnChecked = new Set<string>();
+    if (!features.checks) return { checks: [], columnChecked };
     const rows = parseRows(checkRow, await sql.query(CHECKS_SQL(engine), [db, ref.table]));
-    return rows.map((row) => ({ name: row.name, expression: row.expression }));
+    const tableChecks: CheckDesign[] = [];
+    for (const row of rows) {
+      // MODIFY drops a column-level check, so its column is locked rather than listed.
+      if (row.level?.toLowerCase() === "column") {
+        columnChecked.add(row.name.toLowerCase());
+      } else {
+        tableChecks.push({
+          name: row.name,
+          expression: unescapeMysql(row.expression, engine),
+          editable: true,
+          reason: null,
+        });
+      }
+    }
+    return { checks: tableChecks, columnChecked };
+  }
+
+  /** MySQL 8 caches table statistics, which would freeze the auto-increment counter. */
+  async function readTable(sql: SqlClient, params: string[]) {
+    const [major = 0] = version(await versionOf(sql)) ?? [];
+    if (engine !== "mysql" || major < 8) return sql.query(TABLE_SQL, params);
+    return sql.transaction(async (tx) => {
+      await tx.execute("SET SESSION information_schema_stats_expiry = 0");
+      return tx.query(TABLE_SQL, params);
+    });
   }
 
   async function read(db: string, ref: TableRef): Promise<TableDesign> {
     const sql = clients.get(db);
     const params = [db, ref.table];
-    const [table] = parseRows(tableRow, await sql.query(TABLE_SQL, params));
+    const [table] = parseRows(tableRow, await readTable(sql, params));
     if (!table) throw new SchemaError("not_found", `Table ${ref.table} doesn't exist.`);
     if (table.type.toUpperCase().includes("VIEW")) {
       throw new SchemaError("unsupported", `${ref.table} is a view; only tables can be designed.`);
@@ -387,7 +470,8 @@ export function createMysqlSchemaAdapter(
     const keyRows = parseRows(indexRow, await sql.query(INDEXES_SQL(functional), params));
     const outgoing = parseRows(foreignKeyRow, await sql.query(OUTGOING_SQL, params));
     const incoming = parseRows(foreignKeyRow, await sql.query(INCOMING_SQL, params));
-    const { primaryKey, indexes } = mysqlKeys(keyRows);
+    const { primaryKey, indexes } = mysqlKeys(engine, keyRows);
+    const { checks: tableChecks, columnChecked } = await checks(sql, db, ref);
     const body = {
       ref: { schema: null, table: ref.table },
       comment: table.comment,
@@ -396,10 +480,12 @@ export function createMysqlSchemaAdapter(
         collation: table.collation,
         autoIncrement: table.autoIncrement,
       },
-      columns: columns.map((row) => mysqlColumn(row, engine)),
+      columns: columns.map((row) =>
+        mysqlColumn(row, engine, columnChecked.has(row.name.toLowerCase())),
+      ),
       primaryKey,
       indexes,
-      checks: await checks(sql, db, ref),
+      checks: tableChecks,
       foreignKeys: mysqlForeignKeys(outgoing, db),
       incomingForeignKeys: mysqlIncomingForeignKeys(incoming, db),
     };

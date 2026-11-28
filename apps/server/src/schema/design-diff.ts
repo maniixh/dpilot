@@ -360,11 +360,14 @@ function diffTable(original: TableDesign, draft: TableDraft, ctx: DiffContext): 
   const checkDrops: Change[] = checks.dropped.map((check) => ({ kind: "drop_check", check }));
   const checkAdds: Change[] = checks.added.map((check) => ({ kind: "add_check", check }));
   for (const { draft: after, original: before } of checks.pairs) {
-    if (
+    const changed =
       before.name !== after.name ||
       before.expression.trim() !== after.expression.trim() ||
-      columns.dropped.some((column) => mentionsName(before.expression, column.name, key))
-    ) {
+      columns.dropped.some((column) => mentionsName(before.expression, column.name, key));
+    if (changed && !before.editable) {
+      throw invalid(`Check "${before.name}" cannot be edited: ${before.reason ?? "unsupported"}`);
+    }
+    if (changed) {
       checkDrops.push({ kind: "drop_check", check: before });
       checkAdds.push({ kind: "add_check", check: after });
     }
@@ -377,7 +380,14 @@ function diffTable(original: TableDesign, draft: TableDraft, ctx: DiffContext): 
     const refersToSelf =
       key(before.refTable) === key(original.ref.table) &&
       (before.refSchema === null || before.refSchema === original.ref.schema);
-    if (before.name !== after.name || !sameForeignKey(before, after, renamed, refersToSelf, key)) {
+    const changed =
+      before.name !== after.name || !sameForeignKey(before, after, renamed, refersToSelf, key);
+    if (changed && !before.editable) {
+      throw invalid(
+        `Foreign key "${before.name}" cannot be edited: ${before.reason ?? "unsupported"}`,
+      );
+    }
+    if (changed) {
       fkDrops.push({ kind: "drop_fk", foreignKey: before });
       fkAdds.push({ kind: "add_fk", foreignKey: after });
     }

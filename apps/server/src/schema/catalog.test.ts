@@ -14,10 +14,13 @@ import {
 import {
   createPostgresSchemaAdapter,
   type PostgresColumnRow,
+  type PostgresForeignKeyRow,
   type PostgresIndexRow,
   parseFulltext,
   postgresColumn,
+  postgresConstraints,
   postgresDefault,
+  postgresForeignKeys,
   postgresIndexes,
 } from "./postgres-schema.ts";
 import { SchemaError } from "./types.ts";
@@ -136,7 +139,7 @@ function keyRow(extra: Partial<MysqlIndexRow>): MysqlIndexRow {
 
 describe("MySQL key mapping", () => {
   test("splits the primary key from indexes and keeps prefix, order and kind", () => {
-    const { primaryKey, indexes } = mysqlKeys([
+    const { primaryKey, indexes } = mysqlKeys("mysql", [
       keyRow({ indexName: "PRIMARY", nonUnique: 0, seq: 2, column: "b" }),
       keyRow({ indexName: "PRIMARY", nonUnique: 0, seq: 1, column: "a" }),
       keyRow({ indexName: "u", nonUnique: 0, column: "n", collation: "D", subPart: 10 }),
@@ -217,6 +220,8 @@ function indexRow(extra: Partial<PostgresIndexRow>): PostgresIndexRow {
     descending: false,
     nullsFirst: false,
     defaultOpclass: true,
+    customCollation: false,
+    hasOptions: false,
     nullsNotDistinct: false,
     constraintType: null,
     ...extra,
@@ -272,12 +277,121 @@ describe("Postgres index mapping", () => {
     expect(partial?.reason).toContain("Partial");
     expect(include?.editable).toBe(false);
     expect(expression).toMatchObject({
-      editable: true,
+      editable: false,
       parts: [{ expression: "lower((n)::text)" }],
     });
+    expect(expression?.reason).toContain("Descending expression");
+  });
+
+  test("flags indexes whose collation, storage parameters or expression order would be lost", () => {
+    const [plain, collated, options, descending, nulls] = postgresIndexes([
+      indexRow({ name: "p", column: null, definition: "lower((n)::text)", nullsFirst: false }),
+      indexRow({ name: "c", customCollation: true }),
+      indexRow({ name: "o", hasOptions: true }),
+      indexRow({ name: "d", column: null, definition: "lower(n)", descending: true }),
+      indexRow({ name: "n", column: null, definition: "lower(n)", nullsFirst: true }),
+    ]);
+    expect(plain?.editable).toBe(true);
+    expect(collated?.reason).toContain("collation");
+    expect(options?.reason).toContain("storage parameters");
+    expect(descending?.editable).toBe(false);
+    expect(nulls?.editable).toBe(false);
   });
 });
 
+function fkRow(extra: Partial<PostgresForeignKeyRow>): PostgresForeignKeyRow {
+  return {
+    name: "fk",
+    fromSchema: "public",
+    fromTable: "t",
+    refSchema: "public",
+    refTable: "p",
+    column: "a",
+    refColumn: "id",
+    ord: 1,
+    onUpdate: "a",
+    onDelete: "a",
+    fkOddities: false,
+    ...extra,
+  };
+}
+
+describe("Postgres constraint attributes the builder cannot rebuild", () => {
+  test("foreign keys with deferral, match type or validation options are read-only", () => {
+    const [plain, odd] = postgresForeignKeys([fkRow({}), fkRow({ name: "odd", fkOddities: true })]);
+    expect(plain).toMatchObject({ editable: true, reason: null });
+    expect(odd?.editable).toBe(false);
+    expect(odd?.reason).toContain("SQL editor");
+  });
+
+  test("checks that are NO INHERIT or NOT VALID are read-only", () => {
+    const row = (name: string, checkOddities: boolean) => ({
+      name,
+      type: "c",
+      expression: "(a > 0)",
+      ord: 1,
+      column: "a",
+      checkOddities,
+    });
+    const { checks } = postgresConstraints([row("ok", false), row("odd", true)], "t");
+    expect(checks.map((check) => [check.name, check.editable])).toEqual([
+      ["ok", true],
+      ["odd", false],
+    ]);
+    expect(checks[1]?.reason).toContain("SQL editor");
+  });
+});
+
+describe("MySQL 8 information_schema quirks", () => {
+  const binary = (defaultValue: string, dataType = "binary") =>
+    mysqlRow({ type: `${dataType}(3)`, dataType, defaultValue });
+
+  test("decodes hex binary defaults, or makes them read-only when not text", () => {
+    expect(mysqlDefault(binary("0x6162"), "mysql")).toEqual({ kind: "literal", text: "ab" });
+    expect(mysqlDefault(binary("0x78790000", "varbinary"), "mysql")).toEqual({
+      kind: "literal",
+      text: "xy\0\0",
+    });
+    expect(mysqlColumn(binary("0x6162"), "mysql").editable).toBe(true);
+    const invalid = mysqlColumn(binary("0xff00"), "mysql");
+    expect(invalid.editable).toBe(false);
+    expect(invalid.reason).toContain("SQL editor");
+    expect(mysqlDefault(mysqlRow({ defaultValue: "0x6162" }), "mysql")).toEqual({
+      kind: "literal",
+      text: "0x6162",
+    });
+  });
+
+  test("unescapes backslash-escaped quotes in expressions on MySQL only", () => {
+    const generated = "concat(`e`,_latin1\\'x\\\\\\'y\\')";
+    const expected = "concat(`e`,_latin1'x\\'y')";
+    const defaults = mysqlRow({
+      defaultValue: "concat(_latin1\\'a\\',_latin1\\'b\\')",
+      extra: "DEFAULT_GENERATED",
+    });
+    expect(mysqlDefault(defaults, "mysql")).toEqual({
+      kind: "expression",
+      sql: "concat(_latin1'a',_latin1'b')",
+    });
+    expect(
+      mysqlColumn(mysqlRow({ extra: "STORED GENERATED", generation: generated }), "mysql").generated
+        ?.expression,
+    ).toBe(expected);
+    expect(
+      mysqlColumn(mysqlRow({ extra: "STORED GENERATED", generation: generated }), "mariadb")
+        .generated?.expression,
+    ).toBe(generated);
+    const { indexes } = mysqlKeys("mysql", [keyRow({ column: null, expression: generated })]);
+    expect(indexes[0]?.parts).toEqual([{ expression: expected }]);
+  });
+
+  test("a descending functional key part can't be rebuilt", () => {
+    const { indexes } = mysqlKeys("mysql", [
+      keyRow({ column: null, expression: "lower(`n`)", collation: "D" }),
+    ]);
+    expect(indexes[0]?.editable).toBe(false);
+  });
+});
 const config: ConnectionConfig = {
   engine: "mysql",
   host: "h",
@@ -307,8 +421,14 @@ function draftOf(design: TableDesign): TableDraft {
       ...rest,
       originalName: rest.name,
     })),
-    checks: design.checks.map((check) => ({ ...check, originalName: check.name })),
-    foreignKeys: design.foreignKeys.map((fk) => ({ ...fk, originalName: fk.name })),
+    checks: design.checks.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
+    foreignKeys: design.foreignKeys.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
   };
 }
 
@@ -339,12 +459,14 @@ describe("schema adapters", () => {
       keyRow({ indexName: "PRIMARY", nonUnique: 0, column: "id" }),
       keyRow({ indexName: "idx_note", column: "note" }),
     ]);
-    fake.respond(/CHECK_CONSTRAINTS/, [{ name: "chk", expression: "(`id` > 0)" }]);
+    fake.respond(/CHECK_CONSTRAINTS/, [{ name: "chk", expression: "(`id` > 0)", level: null }]);
     const adapter = createMysqlSchemaAdapter(config, fake.factory, ctx);
     const design = await adapter.design("app", { schema: null, table: "t'; DROP" });
-    expect(design.checks).toEqual([{ name: "chk", expression: "(`id` > 0)" }]);
+    expect(design.checks).toEqual([
+      { name: "chk", expression: "(`id` > 0)", editable: true, reason: null },
+    ]);
     expect(design.version).toMatch(/^[0-9a-f]{64}$/);
-    const queries = fake.calls.filter((call) => /information_schema/.test(call.text));
+    const queries = fake.calls.filter((call) => /FROM information_schema/.test(call.text));
     expect(queries.length).toBeGreaterThan(0);
     for (const call of queries) {
       expect(call.text).not.toContain("DROP");
@@ -354,6 +476,73 @@ describe("schema adapters", () => {
     await adapter.close();
   });
 
+  test("MySQL 8 reads the live counter after dropping the statistics cache", async () => {
+    const respond = (fake: FakeSqlFactory, version: string) => {
+      fake.respond(/SELECT VERSION/, [{ version }]);
+      fake.respond(/information_schema\.TABLES/, [
+        { type: "BASE TABLE", engine: "InnoDB", collation: null, autoIncrement: "5", comment: "" },
+      ]);
+      fake.respond(/information_schema\.COLUMNS/, [mysqlRow({ name: "id" })]);
+    };
+    const mysql = new FakeSqlFactory();
+    respond(mysql, "8.4.0");
+    const mysqlAdapter = createMysqlSchemaAdapter(config, mysql.factory, ctx);
+    await mysqlAdapter.design("app", { schema: null, table: "t" });
+    const texts = mysql.calls.map((call) => call.text);
+    const reset = texts.findIndex((text) => /information_schema_stats_expiry\s*=\s*0/.test(text));
+    expect(reset).toBeGreaterThanOrEqual(0);
+    expect(reset).toBeLessThan(texts.findIndex((text) => /information_schema\.TABLES/.test(text)));
+
+    const mariadb = new FakeSqlFactory();
+    respond(mariadb, "11.8.2-MariaDB");
+    const mariaAdapter = createMysqlSchemaAdapter(
+      { ...config, engine: "mariadb" },
+      mariadb.factory,
+      ctx,
+    );
+    await mariaAdapter.design("app", { schema: null, table: "t" });
+    expect(mariadb.calls.some((call) => /stats_expiry/.test(call.text))).toBe(false);
+  });
+
+  test("MariaDB column-level checks lock their column and aren't table checks", async () => {
+    const fake = new FakeSqlFactory();
+    fake.respond(/SELECT VERSION/, [{ version: "11.8.2-MariaDB" }]);
+    fake.respond(/information_schema\.TABLES/, [
+      { type: "BASE TABLE", engine: "InnoDB", collation: null, autoIncrement: null, comment: "" },
+    ]);
+    fake.respond(/information_schema\.COLUMNS/, [
+      mysqlRow({ name: "a", type: "int", dataType: "int" }),
+      mysqlRow({ name: "b", type: "int", dataType: "int" }),
+    ]);
+    fake.respond(/CHECK_CONSTRAINTS/, [
+      { name: "a", expression: "`a` > 0", level: "Column" },
+      { name: "t_chk", expression: "`a` < `b`", level: "Table" },
+    ]);
+    const adapter = createMysqlSchemaAdapter({ ...config, engine: "mariadb" }, fake.factory, ctx);
+    const design = await adapter.design("app", { schema: null, table: "t" });
+    expect(design.checks.map((check) => check.name)).toEqual(["t_chk"]);
+    const [a, b] = design.columns;
+    expect(a).toMatchObject({
+      editable: false,
+      reason: "Has a column-level CHECK; edit it in the SQL editor",
+    });
+    expect(b?.editable).toBe(true);
+    expect(fake.calls.some((call) => /LEVEL/.test(call.text))).toBe(true);
+  });
+
+  test("MySQL 8 unescapes quotes in CHECK_CLAUSE", async () => {
+    const fake = new FakeSqlFactory();
+    fake.respond(/SELECT VERSION/, [{ version: "8.4.0" }]);
+    fake.respond(/information_schema\.TABLES/, [
+      { type: "BASE TABLE", engine: "InnoDB", collation: null, autoIncrement: null, comment: "" },
+    ]);
+    fake.respond(/CHECK_CONSTRAINTS/, [
+      { name: "c", expression: "(`s` <> _utf8mb4\\'x\\')", level: null },
+    ]);
+    const adapter = createMysqlSchemaAdapter(config, fake.factory, ctx);
+    const design = await adapter.design("app", { schema: null, table: "t" });
+    expect(design.checks[0]?.expression).toBe("(`s` <> _utf8mb4'x')");
+  });
   test("a missing table is not_found and a view is unsupported", async () => {
     const fake = new FakeSqlFactory();
     const adapter = createMysqlSchemaAdapter(config, fake.factory, ctx);
@@ -383,7 +572,7 @@ describe("schema adapters", () => {
       pgRow({ name: "note", defaultSql: "'x'::character varying" }),
     ]);
     fake.respond(/FROM pg_constraint con\s+JOIN pg_class c/, [
-      { name: "t_pkey", type: "p", expression: null, ord: 1, column: "id" },
+      { name: "t_pkey", type: "p", expression: null, ord: 1, column: "id", checkOddities: false },
     ]);
     const adapter = createPostgresSchemaAdapter(
       { ...config, engine: "postgres" },

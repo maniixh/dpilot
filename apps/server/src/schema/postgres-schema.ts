@@ -48,7 +48,8 @@ const COLUMNS_SQL = `SELECT a.attname::text AS name, format_type(a.atttypid, a.a
   WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
   ORDER BY a.attnum`;
 const CONSTRAINTS_SQL = `SELECT con.conname::text AS name, con.contype::text AS type,
-  pg_get_expr(con.conbin, con.conrelid) AS expression, k.ord::int AS ord, a.attname::text AS "column"
+  pg_get_expr(con.conbin, con.conrelid) AS expression, k.ord::int AS ord, a.attname::text AS "column",
+  (con.connoinherit OR NOT con.convalidated) AS "checkOddities"
   FROM pg_constraint con
   JOIN pg_class c ON c.oid = con.conrelid
   JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -59,7 +60,9 @@ const CONSTRAINTS_SQL = `SELECT con.conname::text AS name, con.contype::text AS 
 const FOREIGN_KEY_SELECT = `SELECT con.conname::text AS name, fn.nspname::text AS "fromSchema",
   fc.relname::text AS "fromTable", rn.nspname::text AS "refSchema", rc.relname::text AS "refTable",
   fa.attname::text AS "column", ra.attname::text AS "refColumn", k.ord::int AS ord,
-  con.confupdtype::text AS "onUpdate", con.confdeltype::text AS "onDelete"
+  con.confupdtype::text AS "onUpdate", con.confdeltype::text AS "onDelete",
+  (con.condeferrable OR con.condeferred OR con.confmatchtype <> 's' OR NOT con.convalidated
+    OR (to_jsonb(con) ->> 'confdelsetcols') IS NOT NULL) AS "fkOddities"
   FROM pg_constraint con
   JOIN pg_class fc ON fc.oid = con.conrelid
   JOIN pg_namespace fn ON fn.oid = fc.relnamespace
@@ -80,6 +83,8 @@ const INDEXES_SQL = `SELECT ic.relname::text AS name, i.indisunique AS "unique",
   pg_index_column_has_property(i.indexrelid, k.ord::int, 'desc') AS descending,
   pg_index_column_has_property(i.indexrelid, k.ord::int, 'nulls_first') AS "nullsFirst",
   oc.opcdefault AS "defaultOpclass",
+  (i.indcollation[k.ord - 1] <> COALESCE(a.attcollation, i.indcollation[k.ord - 1])) AS "customCollation",
+  (ic.reloptions IS NOT NULL) AS "hasOptions",
   (to_jsonb(i) ->> 'indnullsnotdistinct') = 'true' AS "nullsNotDistinct",
   con.contype::text AS "constraintType"
   FROM pg_index i
@@ -124,6 +129,7 @@ const constraintRow = z.object({
   expression: textish.nullable(),
   ord: numberish.nullable(),
   column: textish.nullable(),
+  checkOddities: z.boolean(),
 });
 const foreignKeyRow = z.object({
   name: textish,
@@ -136,6 +142,7 @@ const foreignKeyRow = z.object({
   ord: numberish,
   onUpdate: textish,
   onDelete: textish,
+  fkOddities: z.boolean(),
 });
 const indexRow = z.object({
   name: textish,
@@ -150,6 +157,8 @@ const indexRow = z.object({
   descending: z.boolean().nullable(),
   nullsFirst: z.boolean().nullable(),
   defaultOpclass: z.boolean().nullable(),
+  customCollation: z.boolean().nullable(),
+  hasOptions: z.boolean(),
   nullsNotDistinct: z.boolean().nullable(),
   constraintType: textish.nullable(),
 });
@@ -268,7 +277,13 @@ export function postgresConstraints(
       // The default name is left out, so a designed key reads back the way it was built.
       primaryKey = { name: first.name === `${table}_pkey` ? null : first.name, columns };
     } else {
-      checks.push({ name: first.name, expression: first.expression ?? "" });
+      const odd = group.some((row) => row.checkOddities);
+      checks.push({
+        name: first.name,
+        expression: first.expression ?? "",
+        editable: !odd,
+        reason: odd ? "Has NO INHERIT or NOT VALID; edit it in the SQL editor" : null,
+      });
     }
   }
   return { primaryKey, checks };
@@ -301,6 +316,10 @@ export function postgresForeignKeys(rows: readonly PostgresForeignKeyRow[]): For
         refColumns: group.map((row) => row.refColumn),
         onDelete: FK_ACTIONS[first.onDelete] ?? "no_action",
         onUpdate: FK_ACTIONS[first.onUpdate] ?? "no_action",
+        editable: !first.fkOddities,
+        reason: first.fkOddities
+          ? "Has DEFERRABLE, MATCH, NOT VALID or SET NULL column options; edit it in the SQL editor"
+          : null,
       },
     ];
   });
@@ -404,6 +423,11 @@ function indexReasons(group: readonly PostgresIndexRow[]): string[] {
     (row) => row.nullsFirst !== null && row.nullsFirst !== (row.descending === true),
   );
   if (oddNulls) reasons.push("Custom NULLS ordering");
+  if (group.some((row) => row.customCollation === true)) reasons.push("Custom collations");
+  if (first.hasOptions) reasons.push("Indexes with storage parameters");
+  if (group.some((row) => row.column === null && row.descending === true)) {
+    reasons.push("Descending expression parts");
+  }
   return reasons;
 }
 

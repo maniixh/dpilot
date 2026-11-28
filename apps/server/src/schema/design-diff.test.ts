@@ -47,7 +47,7 @@ function fixture(): TableDesign {
         reason: null,
       },
     ],
-    checks: [{ name: "chk_id", expression: "id > 0" }],
+    checks: [{ name: "chk_id", expression: "id > 0", editable: true, reason: null }],
     foreignKeys: [
       {
         name: "fk_user",
@@ -57,6 +57,8 @@ function fixture(): TableDesign {
         refColumns: ["id"],
         onDelete: "cascade",
         onUpdate: "no_action",
+        editable: true,
+        reason: null,
       },
     ],
     incomingForeignKeys: [],
@@ -82,8 +84,14 @@ function draftOf(design: TableDesign): TableDraft {
       ...rest,
       originalName: rest.name,
     })),
-    checks: design.checks.map((check) => ({ ...check, originalName: check.name })),
-    foreignKeys: design.foreignKeys.map((fk) => ({ ...fk, originalName: fk.name })),
+    checks: design.checks.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
+    foreignKeys: design.foreignKeys.map(({ editable: _e, reason: _r, ...rest }) => ({
+      ...rest,
+      originalName: rest.name,
+    })),
   };
 }
 
@@ -220,6 +228,46 @@ describe("design diff", () => {
     expect(kinds(design, draft)).toEqual(["drop_fk", "drop_check", "add_check", "add_fk"]);
   });
 
+  test("rejects changing a non-editable check or foreign key, but allows dropping it", () => {
+    const design = fixture();
+    design.checks[0] = { ...design.checks[0]!, editable: false, reason: "NOT VALID" };
+    design.foreignKeys[0] = { ...design.foreignKeys[0]!, editable: false, reason: "DEFERRABLE" };
+
+    const checkEdit = draftOf(design);
+    checkEdit.checks[0] = { ...checkEdit.checks[0]!, expression: "id > 1" };
+    expect(failure(() => diff(design, checkEdit, ctx))).toContain("chk_id");
+
+    const fkEdit = draftOf(design);
+    fkEdit.foreignKeys[0] = { ...fkEdit.foreignKeys[0]!, onDelete: "restrict" };
+    expect(failure(() => diff(design, fkEdit, ctx))).toContain("fk_user");
+
+    const fkRename = draftOf(design);
+    fkRename.columns[1] = { ...fkRename.columns[1]!, name: "owner_id" };
+    fkRename.indexes = [];
+    expect(failure(() => diff(design, fkRename, ctx))).toContain("fk_user");
+
+    const dropped = draftOf(design);
+    dropped.columns.splice(1, 1);
+    dropped.indexes = [];
+    expect(failure(() => diff(design, dropped, ctx))).toContain("fk_user");
+
+    const drops = draftOf(design);
+    drops.checks = [];
+    drops.foreignKeys = [];
+    expect(kinds(design, drops)).toEqual(["drop_fk", "drop_check"]);
+    expect(diff(design, draftOf(design), ctx)).toEqual([]);
+  });
+
+  test("an auto-increment option change needs the draft to differ from the original", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    expect(diff(design, draft, ctx)).toEqual([]);
+    draft.options = { ...draft.options, autoIncrement: "50" };
+    expect(diff(design, draft, ctx)).toEqual([
+      { kind: "table_options", options: { autoIncrement: "50" } },
+    ]);
+  });
+
   test("primary key changes drop the old key early and add the new one after columns", () => {
     const design = fixture();
     const draft = draftOf(design);
@@ -277,7 +325,12 @@ describe("design diff", () => {
     const draft = draftOf(design);
     draft.columns[1] = { ...draft.columns[1]!, originalName: null };
     draft.checks[0] = { ...draft.checks[0]!, expression: "id > 0" };
-    design.checks.push({ name: "chk_user", expression: "user_id > 0" });
+    design.checks.push({
+      name: "chk_user",
+      expression: "user_id > 0",
+      editable: true,
+      reason: null,
+    });
     draft.checks.push({ name: "chk_user", expression: "user_id > 0", originalName: "chk_user" });
     draft.primaryKey = { name: null, columns: ["id"] };
     const list = kinds(design, draft);
