@@ -266,6 +266,21 @@ describe("postgres ddl builder", () => {
     expect(preview.destructiveReasons).toEqual([`Drops check "chk"`, `Drops column "note"`]);
   });
 
+  test("a primary key change drops the old key early and adds the new one after new columns", () => {
+    const preview = edit((draft) => {
+      draft.columns.push({ ...column0(draft, "id"), name: "tenant", originalName: null });
+      draft.primaryKey = { name: "orders_pkey", columns: ["id", "tenant"] };
+    });
+    const dropAt = preview.statements.findIndex((s) => s.includes(`DROP CONSTRAINT "orders_pkey"`));
+    const addColAt = preview.statements.findIndex((s) => s.includes(`ADD COLUMN "tenant"`));
+    const addPkAt = preview.statements.findIndex((s) =>
+      s.includes(`ADD CONSTRAINT "orders_pkey" PRIMARY KEY ("id", "tenant")`),
+    );
+    expect(dropAt).toBeGreaterThanOrEqual(0);
+    expect(addColAt).toBeGreaterThan(dropAt);
+    expect(addPkAt).toBeGreaterThan(addColAt);
+  });
+
   test("warns about incoming foreign keys on a dropped column", () => {
     const design = fixture();
     const draft = draftOf(design);

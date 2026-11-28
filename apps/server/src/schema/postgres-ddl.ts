@@ -269,13 +269,11 @@ interface Plan {
   warnings: string[];
   reasons: string[];
   positionIgnored: boolean;
-  primaryKeyDropped: boolean;
 }
 
 function newPlan(): Plan {
   return {
     statements: [],
-    primaryKeyDropped: false,
     warnings: [],
     reasons: [],
     positionIgnored: false,
@@ -415,19 +413,12 @@ function applyChange(
       }
       return;
     }
-    case "set_primary_key": {
-      if (change.hadPrimaryKey && !plan.primaryKeyDropped) {
-        const existing = ctx.original?.primaryKey?.name ?? `${ctx.original?.ref.table}_pkey`;
-        plan.statements.push(alter(`DROP CONSTRAINT ${ident(existing)}`));
-        plan.primaryKeyDropped = true;
-      }
+    case "add_primary_key":
       plan.statements.push(alter(`ADD ${primaryKeyClause(change.primaryKey)}`));
       return;
-    }
     case "drop_primary_key": {
       const name = change.primaryKey.name ?? `${ctx.original?.ref.table}_pkey`;
       plan.statements.push(alter(`DROP CONSTRAINT ${ident(name)}`));
-      plan.primaryKeyDropped = true;
       plan.warnings.push("Dropping the primary key may break foreign keys that reference it.");
       return;
     }
