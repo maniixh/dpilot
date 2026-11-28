@@ -647,7 +647,7 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
               indexes: [
                 index("idx_parent", [{ column: "parent_id", direction: "asc", length: null }]),
                 index("ft_body", [{ column: "body", direction: "asc", length: null }], {
-                  method: pg ? "gin" : "fulltext",
+                  method: "fulltext",
                   fulltextConfig: pg ? "english" : null,
                 }),
               ],
