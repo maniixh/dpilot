@@ -77,17 +77,20 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
   const ready = meta.data !== undefined;
 
   // Any change to what is being asked for starts again from the first page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resets when these inputs change
   useEffect(() => {
     setOffset(0);
   }, [sort, filters, search, limit]);
 
   // Which rows are shown changed, so the active, edited and selected cells no longer apply.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resets when these inputs change
   useEffect(() => {
     setActive(null);
     setEditCell(null);
     setSelected(new Set());
   }, [sort, filters, search, limit, offset]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: unsaved edits belong to one table
   useEffect(() => {
     setPending(new Map());
     setAdding(false);
@@ -95,6 +98,7 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
 
   const panelOpen = active !== null;
   // Esc closes the value panel from the grid or from inside the panel itself.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: closePanel only uses setters and refs
   useEffect(() => {
     if (!panelOpen) return;
     function onKeyDown(event: KeyboardEvent) {

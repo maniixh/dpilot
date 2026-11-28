@@ -67,15 +67,15 @@ port 5173, and prints a sign-in link. Open that link. In dev mode the token is s
 `apps/server/.dev-token`, so the link keeps working across server restarts. Press Ctrl+C to stop
 both servers.
 
-| Command             | What it does                                                         |
-| ------------------- | -------------------------------------------------------------------- |
-| `bun test`          | Run all tests                                                        |
+| Command                                                                     | What it does                                                            |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `bun test`                                                                  | Run all tests                                                           |
 | `DPILOT_INTEGRATION=1 bun test apps/server/src/engines/integration.test.ts` | Run the engine adapters against real database containers (needs Docker) |
-| `bun run typecheck` | Type-check every workspace                                           |
-| `bun run lint`      | Check formatting and lint rules (Biome)                              |
-| `bun run format`    | Apply formatting and safe lint fixes                                 |
-| `bun run build`     | Build the web UI into `apps/web/dist`                                |
-| `bun run compile`   | Build the web UI and compile `dist/dpilot` (`dpilot.exe` on Windows) |
+| `bun run typecheck`                                                         | Type-check every workspace                                              |
+| `bun run lint`                                                              | Check formatting and lint rules (Biome)                                 |
+| `bun run format`                                                            | Apply formatting and safe lint fixes                                    |
+| `bun run build`                                                             | Build the web UI into `apps/web/dist`                                   |
+| `bun run compile`                                                           | Build the web UI and compile `dist/dpilot` (`dpilot.exe` on Windows)    |
 
 ## Run the binary
 

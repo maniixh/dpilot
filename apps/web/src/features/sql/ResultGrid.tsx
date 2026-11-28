@@ -56,6 +56,7 @@ export function ResultGrid({ columns, rows, label }: ResultGridProps) {
           />
           {columns.map((column, col) => (
             <div
+              // biome-ignore lint/suspicious/noArrayIndexKey: result columns can share a name
               key={col}
               role="columnheader"
               className="shrink-0 truncate border-r border-b border-rule px-3 font-mono leading-8 font-semibold"
@@ -95,6 +96,7 @@ export function ResultGrid({ columns, rows, label }: ResultGridProps) {
                 const { text, muted } = formatCell(value, column.kind);
                 return (
                   <div
+                    // biome-ignore lint/suspicious/noArrayIndexKey: result columns can share a name
                     key={col}
                     role="cell"
                     title={cellText(value)}

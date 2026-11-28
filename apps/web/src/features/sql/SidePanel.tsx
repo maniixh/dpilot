@@ -96,6 +96,7 @@ function HistoryPanel({ target, canOpen, onOpen }: SidePanelProps) {
   const clear = useClearHistory();
   const remove = useRemoveHistory();
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new search starts from page one
   useEffect(() => {
     setCursors([]);
   }, [search]);

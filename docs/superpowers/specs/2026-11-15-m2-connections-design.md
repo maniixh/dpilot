@@ -57,10 +57,10 @@ expand both in the sidebar down to tables, and read each server's info and varia
 
 **How Dpilot servers become connections**
 
-1. *Store a connection row per Dpilot server* (what PLAN.md sketched: "instances auto-create
+1. _Store a connection row per Dpilot server_ (what PLAN.md sketched: "instances auto-create
    one"). One code path for the tree, but the row must be created, updated and deleted in step
    with Docker; a server removed outside Dpilot leaves a stale row, and the password exists twice.
-2. *Two sources, one list* — **chosen.** Dpilot servers stay live from Docker (credentials read
+2. _Two sources, one list_ — **chosen.** Dpilot servers stay live from Docker (credentials read
    from the container, as M1 does); the store holds only external connections. A small "targets"
    layer merges both into one list with distinct ids. No sync, no duplicate secret, and a server
    removed in Docker simply disappears.
@@ -126,10 +126,10 @@ Dpilot server list; the sidebar shows that line and keeps the connections usable
 ```ts
 type TlsMode = "off" | "require" | "verify"; // → Bun.SQL tls: "disable" | "require" | "verify-full"
 interface ConnectionInput {
-  label: string;            // 1–64 chars, unique
+  label: string; // 1–64 chars, unique
   engine: "mysql" | "mariadb" | "postgres";
-  host: string;             // hostname or IP, no scheme, no spaces
-  port: number;             // 1–65535, the form prefills the engine's port
+  host: string; // hostname or IP, no scheme, no spaces
+  port: number; // 1–65535, the form prefills the engine's port
   username: string;
   password?: string | null;
   database?: string | null; // default database; Postgres uses "postgres" when null
@@ -144,9 +144,9 @@ interface ConnectionInput {
 ```ts
 interface ExplorerAdapter {
   info(): Promise<ServerInfo>;
-  variables(): Promise<ServerVariable[]>;           // name, value, description | null
-  databases(): Promise<DatabaseEntry[]>;            // name, system: boolean
-  schemas(db: string): Promise<SchemaEntry[]>;      // Postgres only; MySQL has none
+  variables(): Promise<ServerVariable[]>; // name, value, description | null
+  databases(): Promise<DatabaseEntry[]>; // name, system: boolean
+  schemas(db: string): Promise<SchemaEntry[]>; // Postgres only; MySQL has none
   objects(db: string, schema: string | null): Promise<ObjectGroups>; // tables, views, procedures, functions
   close(): Promise<void>;
 }
@@ -173,15 +173,15 @@ interface ExplorerAdapter {
 
 Driver failures become `TargetError` with a code and a plain message, mapped in `app.ts`:
 
-| code | HTTP | example message |
-|------|------|-----------------|
-| `target_not_found` | 404 | No connection or server with that id. |
-| `target_unavailable` | 409 | The server orders is stopped. Start it to browse it. |
-| `auth_failed` | 502 | The server rejected user root. Check the user and password. |
-| `unreachable` | 502 | Nothing answered at db.example.com:5432. Check the host and port. |
-| `tls_failed` | 502 | The TLS handshake failed: <driver reason>. |
-| `timeout` | 504 | The server didn't answer within 10 seconds. |
-| `query_failed` | 502 | driver message (catalog query failed) |
+| code                 | HTTP | example message                                                   |
+| -------------------- | ---- | ----------------------------------------------------------------- |
+| `target_not_found`   | 404  | No connection or server with that id.                             |
+| `target_unavailable` | 409  | The server orders is stopped. Start it to browse it.              |
+| `auth_failed`        | 502  | The server rejected user root. Check the user and password.       |
+| `unreachable`        | 502  | Nothing answered at db.example.com:5432. Check the host and port. |
+| `tls_failed`         | 502  | The TLS handshake failed: <driver reason>.                        |
+| `timeout`            | 504  | The server didn't answer within 10 seconds.                       |
+| `query_failed`       | 502  | driver message (catalog query failed)                             |
 
 For a Dpilot server, `auth_failed` adds: "Dpilot uses the password the server was created with.
 If you changed it inside the server, change it back or add the server as a saved connection." No
