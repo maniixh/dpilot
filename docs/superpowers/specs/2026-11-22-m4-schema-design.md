@@ -101,19 +101,32 @@ reads one `TableDesign`:
     `pg_get_expr` (a literal is a quoted constant with an optional cast).
   - Each column also carries `editable: boolean` and `reason: string | null`. Anything
     unrepresentable makes it read-only, for example spatial types, SRID, or a MariaDB
-    `COMPRESSED` column.
+    `COMPRESSED` column, a MariaDB column-level `CHECK` (MODIFY would drop it), or a MySQL
+    binary default that isn't valid UTF-8 text.
+  - MySQL binary defaults arrive as `0x…` hex and are decoded to text. MySQL 8 backslash-escapes
+    quotes in expression defaults, generation expressions, check clauses and index expressions,
+    so the reader unescapes `\\` and `\'` (MySQL only).
 - **Primary key, unique and other indexes:**
   - Name, columns (each with direction, MySQL prefix length, or an expression), unique,
     method and full-text.
   - Postgres also: predicate (partial index), shown but not editable.
-  - Indexes Dpilot can't rebuild exactly can only be dropped, not changed.
-- **Checks:** name and expression.
+  - Indexes Dpilot can't rebuild exactly can only be dropped, not changed. That includes
+    Postgres indexes with a non-default collation, storage parameters (`reloptions`) or
+    descending/nulls-ordered expression parts, and MySQL expression parts with descending order.
+- **Checks:** name and expression, plus `editable`/`reason`. Postgres checks that are
+  `NO INHERIT` or `NOT VALID` are read-only. MariaDB column-level checks aren't listed; they
+  lock their column instead.
 - **Foreign keys:**
-  - Name, columns, referenced schema/table/columns, on-delete and on-update.
+  - Name, columns, referenced schema/table/columns, on-delete and on-update, plus
+    `editable`/`reason`. Postgres FKs that are deferrable, `MATCH FULL/PARTIAL`, `NOT VALID`
+    or have `ON DELETE SET` column lists are read-only.
+  - The diff rejects (`invalid_request`) any change to a read-only check or FK, including a
+    drop and re-add caused by renaming or dropping a referenced column. Dropping it is allowed.
   - Incoming foreign keys (other tables pointing here) are listed read-only, so dropping a
     column warns about them.
 - **Triggers:** name, timing, events, level, body, and the Postgres function and `WHEN`.
-- **`version`:** a hash of everything above except triggers _(Dpilot's call)_. Triggers
+- **`version`:** a hash of everything above except triggers and the live auto-increment
+  counter (`options.autoIncrement`, which moves on every insert) _(Dpilot's call)_. Triggers
   are applied one at a time, each carrying its own version (a hash of that trigger), so
   saving a trigger doesn't make an open draft stale. Applying a draft carries the version it
   started from. If the table no longer hashes to it, the server answers 409 `stale_design`,
