@@ -26,6 +26,8 @@ export interface MysqlDdlContext {
   literal: LiteralMode;
   features: SchemaFeatures;
   incoming: IncomingForeignKey[];
+  /** Check constraints are dropped with `DROP CHECK` on MySQL and `DROP CONSTRAINT` on MariaDB. */
+  flavor: "mysql" | "mariadb";
 }
 
 const FK_ACTIONS: Record<FkAction, string> = {
@@ -316,15 +318,16 @@ function collectPhases(ctx: MysqlDdlContext, changes: readonly Change[]): Phases
       phases.drops.push(`DROP FOREIGN KEY ${ident(change.foreignKey.name)}`);
     }
   }
-  for (const change of changes) {
-    if (change.kind === "drop_index") phases.drops.push(`DROP INDEX ${ident(change.index.name)}`);
-  }
 
   const main = phases.main;
   for (const change of changes) {
+    if (change.kind === "drop_index") main.push(`DROP INDEX ${ident(change.index.name)}`);
+  }
+  for (const change of changes) {
     if (change.kind === "drop_check") {
       if (!ctx.features.checks) throw unsupported("This server does not enforce CHECK constraints");
-      main.push(`DROP CONSTRAINT ${ident(change.check.name)}`);
+      const keyword = ctx.flavor === "mariadb" ? "CONSTRAINT" : "CHECK";
+      main.push(`DROP ${keyword} ${ident(change.check.name)}`);
     }
   }
   for (const change of changes) {

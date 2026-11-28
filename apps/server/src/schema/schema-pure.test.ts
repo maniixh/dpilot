@@ -59,6 +59,14 @@ describe("parseType", () => {
     expect(parseType("postgres", "int with time zone", NO_USER_TYPES).ok).toBe(false);
   });
 
+  test("quoted value lists are MySQL-only, even for user types named enum or set", () => {
+    const userTypes = new Set(["enum", "set"]);
+    const injection = String.raw`enum('a\', '; DROP TABLE users; --')`;
+    expect(parseType("postgres", injection, userTypes).ok).toBe(false);
+    expect(parseType("postgres", "set('a')", userTypes).ok).toBe(false);
+    expect(parseType("postgres", "enum", userTypes)).toEqual({ ok: true, canonical: "enum" });
+  });
+
   test("lists type names per dialect", () => {
     expect(TYPE_NAMES.mysql).toContain("bigint");
     expect(TYPE_NAMES.postgres).toContain("jsonb");

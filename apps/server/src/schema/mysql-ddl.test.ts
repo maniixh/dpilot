@@ -124,6 +124,7 @@ function build(
     literal: escapes,
     features,
     incoming: [],
+    flavor: "mysql",
     ...extra,
   });
 }
@@ -191,6 +192,52 @@ describe("mysql ddl", () => {
       "ALTER TABLE `t` COMMENT = 'x'",
       "ALTER TABLE `t` ADD CONSTRAINT `fk_user` FOREIGN KEY (`user_id`) " +
         "REFERENCES `users` (`id`) ON DELETE SET NULL",
+    ]);
+  });
+
+  test("redefining an index that backs a foreign key drops and adds it in one ALTER", () => {
+    const design = fixture();
+    design.columns.push(column("a", "int"), column("b", "int"));
+    design.indexes = [
+      {
+        name: "idx_a",
+        unique: false,
+        method: "btree",
+        parts: [{ column: "a", direction: "asc", length: null }],
+        predicate: null,
+        fulltextConfig: null,
+        editable: true,
+        reason: null,
+      },
+    ];
+    design.foreignKeys = [{ ...design.foreignKeys[0]!, name: "fk_a", columns: ["a"] }];
+    const draft = draftOf(design);
+    draft.indexes[0] = {
+      ...draft.indexes[0]!,
+      parts: [
+        { column: "a", direction: "asc", length: null },
+        { column: "b", direction: "asc", length: null },
+      ],
+    };
+    const { statements } = build(design, draft);
+    expect(statements.some((s) => s === "ALTER TABLE `t` DROP INDEX `idx_a`")).toBe(false);
+    expect(statements).toHaveLength(1);
+    const [main] = statements;
+    expect(main).toContain("DROP INDEX `idx_a`");
+    expect(main?.indexOf("DROP INDEX `idx_a`")).toBeLessThan(
+      main?.indexOf("ADD INDEX `idx_a`") ?? 0,
+    );
+  });
+
+  test("drops a check with DROP CHECK on MySQL and DROP CONSTRAINT on MariaDB", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    draft.checks = [];
+    expect(build(design, draft, { flavor: "mysql" }).statements).toEqual([
+      "ALTER TABLE `t` DROP CHECK `chk_id`",
+    ]);
+    expect(build(design, draft, { flavor: "mariadb" }).statements).toEqual([
+      "ALTER TABLE `t` DROP CONSTRAINT `chk_id`",
     ]);
   });
 

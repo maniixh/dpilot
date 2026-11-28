@@ -154,9 +154,11 @@ reads one `TableDesign`:
   use the old name.
 - **MySQL/MariaDB** _(Dpilot's call)_:
   - An apply may run up to three statements, in order:
-    1. `ALTER TABLE … DROP FOREIGN KEY`/`DROP INDEX`, for anything being dropped or rebuilt.
+    1. `ALTER TABLE … DROP FOREIGN KEY`, for any FK being dropped or rebuilt.
     2. The main `ALTER TABLE`, with all column, key, check and option clauses
-       comma-separated. With InnoDB atomic DDL, it's all or nothing.
+       comma-separated (`DROP INDEX` comes first, so an index that backs an FK can be
+       redefined in one ALTER; checks drop with `DROP CHECK` on MySQL and
+       `DROP CONSTRAINT` on MariaDB). With InnoDB atomic DDL, it's all or nothing.
     3. `ALTER TABLE … ADD CONSTRAINT … FOREIGN KEY` for new and rebuilt FKs.
   - This split exists because MySQL rejects dropping and re-adding a same-named FK in one
     ALTER. Empty steps are left out.

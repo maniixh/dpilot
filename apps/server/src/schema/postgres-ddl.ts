@@ -115,7 +115,12 @@ function literal(env: Env, text: string): string {
 
 function typeText(env: Env, type: string): string {
   const parsed = parseType("postgres", type, env.userTypes);
-  if (parsed.ok) return parsed.canonical;
+  if (parsed.ok) {
+    if (parsed.canonical.includes("\\") || parsed.canonical.includes("'")) {
+      throw invalid(`Invalid type "${type}": quotes and backslashes are not allowed`);
+    }
+    return parsed.canonical;
+  }
   if (env.lenientTypes) return ident(type);
   throw invalid(`Invalid type "${type}": ${parsed.message}`);
 }
@@ -304,10 +309,16 @@ function alterColumnClauses(
     }
   }
 
+  const resetDefault = has("type") && before.default.kind !== "none";
   if (has("type") || has("collation")) {
     const collate = after.collation === null ? "" : ` COLLATE ${ident(after.collation)}`;
     const using = after.using === null || after.using.trim() === "" ? "" : ` USING ${after.using}`;
+    if (resetDefault) clauses.push(`ALTER COLUMN ${name} DROP DEFAULT`);
     clauses.push(`ALTER COLUMN ${name} TYPE ${typeText(env, after.type)}${collate}${using}`);
+    if (resetDefault && !has("default")) {
+      const restored = defaultText(env, after.default, false);
+      if (restored !== null) clauses.push(`ALTER COLUMN ${name} SET DEFAULT ${restored}`);
+    }
     if (has("type")) {
       plan.reasons.push(`Changes the type of column "${before.name}"`);
       if (using === "") {
@@ -332,11 +343,14 @@ function alterColumnClauses(
 
   if (has("default")) {
     const value = defaultText(env, after.default, false);
-    clauses.push(
-      value === null
-        ? `ALTER COLUMN ${name} DROP DEFAULT`
-        : `ALTER COLUMN ${name} SET DEFAULT ${value}`,
-    );
+    const droppedAlready = value === null && resetDefault;
+    if (!droppedAlready) {
+      clauses.push(
+        value === null
+          ? `ALTER COLUMN ${name} DROP DEFAULT`
+          : `ALTER COLUMN ${name} SET DEFAULT ${value}`,
+      );
+    }
     if (before.autoIncrement === "sequence" && after.default.kind === "none") {
       plan.warnings.push(
         `Removing the default of "${after.name}" leaves its sequence in place; drop it separately.`,

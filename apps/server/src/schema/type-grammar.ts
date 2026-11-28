@@ -133,9 +133,14 @@ export const TYPE_NAMES: Record<Dialect, readonly string[]> = {
 
 const MYSQL_NUMERIC_SET: ReadonlySet<string> = new Set(MYSQL_NUMERIC);
 const TIME_ZONE_TYPES: ReadonlySet<string> = new Set(["time", "timestamp"]);
-const LIST_TYPES: ReadonlySet<string> = new Set(["enum", "set"]);
+const MYSQL_LIST_TYPES: ReadonlySet<string> = new Set(["enum", "set"]);
 const MAX_WORDS_IN_NAME = 2;
 const MAX_ARGS = 2;
+
+/** Quoted-value lists exist only on MySQL; a Postgres user type may share the name. */
+function isListType(dialect: Dialect, name: string): boolean {
+  return dialect === "mysql" && MYSQL_LIST_TYPES.has(name);
+}
 
 type Token =
   | { kind: "word"; text: string }
@@ -246,13 +251,14 @@ function matchName(
   return null;
 }
 
-function parseArgs(cursor: Cursor, name: string): string[] | string {
+function parseArgs(dialect: Dialect, cursor: Cursor, name: string): string[] | string {
+  const list = isListType(dialect, name);
   const args: string[] = [];
   cursor.position++;
   for (;;) {
     const token = cursor.peek();
     if (!token) return "Unterminated type arguments";
-    if (LIST_TYPES.has(name)) {
+    if (list) {
       if (token.kind !== "string") return `${name} needs quoted values`;
       args.push(`'${token.text.replaceAll("'", "''")}'`);
     } else {
@@ -267,7 +273,7 @@ function parseArgs(cursor: Cursor, name: string): string[] | string {
     if (!cursor.isPunct(",")) return "Invalid type arguments";
     cursor.position++;
   }
-  if (!LIST_TYPES.has(name) && args.length > MAX_ARGS) return "Too many type arguments";
+  if (!list && args.length > MAX_ARGS) return "Too many type arguments";
   return args;
 }
 
@@ -319,10 +325,10 @@ export function parseType(
 
   let args: string[] = [];
   if (cursor.isPunct("(")) {
-    const parsed = parseArgs(cursor, name);
+    const parsed = parseArgs(dialect, cursor, name);
     if (typeof parsed === "string") return { ok: false, message: parsed };
     args = parsed;
-  } else if (LIST_TYPES.has(name)) {
+  } else if (isListType(dialect, name)) {
     return { ok: false, message: `${name} needs quoted values` };
   }
 

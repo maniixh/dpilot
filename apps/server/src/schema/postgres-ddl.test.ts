@@ -432,4 +432,49 @@ describe("postgres ddl quoting", () => {
       });
     expect(rejects).toThrow(SchemaError);
   });
+
+  test("a user type named enum cannot smuggle quoted text into the type", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    column0(draft, "c").type = String.raw`enum('a\', '; DROP TABLE users; --')`;
+    const userTypes = new Set(["enum"]);
+    const run = () =>
+      buildPostgres(diff(design, draft, { dialect: "postgres", userTypes }), {
+        ref: draft.ref,
+        draft,
+        original: design,
+        literal: standard,
+        features,
+        incoming: [],
+        userTypes,
+      });
+    expect(run).toThrow(SchemaError);
+  });
+
+  test("changing a column type drops and restores its default around TYPE", () => {
+    const design = fixture();
+    design.columns[1] = column("c", "text", { default: { kind: "literal", text: "active" } });
+    const draft = draftOf(design);
+    const c = column0(draft, "c");
+    c.type = "integer";
+    c.using = "status::integer";
+    c.default = { kind: "literal", text: "0" };
+    expect(build(design, draft).statements).toEqual([
+      `ALTER TABLE "public"."orders" ALTER COLUMN "c" DROP DEFAULT`,
+      `ALTER TABLE "public"."orders" ALTER COLUMN "c" TYPE integer USING status::integer`,
+      `ALTER TABLE "public"."orders" ALTER COLUMN "c" SET DEFAULT '0'`,
+    ]);
+  });
+
+  test("a type change with an unchanged default re-sets it after TYPE", () => {
+    const design = fixture();
+    design.columns[1] = column("c", "text", { default: { kind: "literal", text: "5" } });
+    const draft = draftOf(design);
+    column0(draft, "c").type = "varchar(10)";
+    expect(build(design, draft).statements).toEqual([
+      `ALTER TABLE "public"."orders" ALTER COLUMN "c" DROP DEFAULT`,
+      `ALTER TABLE "public"."orders" ALTER COLUMN "c" TYPE varchar(10)`,
+      `ALTER TABLE "public"."orders" ALTER COLUMN "c" SET DEFAULT '5'`,
+    ]);
+  });
 });
