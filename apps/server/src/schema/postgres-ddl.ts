@@ -264,31 +264,18 @@ export function createTableScript(
 }
 
 interface Plan {
-  dropDependants: string[];
-  dropPrimaryKey: string[];
-  dropColumns: string[];
-  alterColumns: string[];
-  addColumns: string[];
-  addPrimaryKey: string[];
-  addConstraints: string[];
-  comments: string[];
-  renameTable: string[];
+  /** Statements in the order the changes were given. */
+  statements: string[];
   warnings: string[];
   reasons: string[];
   positionIgnored: boolean;
+  primaryKeyDropped: boolean;
 }
 
 function newPlan(): Plan {
   return {
-    dropDependants: [],
-    dropPrimaryKey: [],
-    dropColumns: [],
-    alterColumns: [],
-    addColumns: [],
-    addPrimaryKey: [],
-    addConstraints: [],
-    comments: [],
-    renameTable: [],
+    statements: [],
+    primaryKeyDropped: false,
     warnings: [],
     reasons: [],
     positionIgnored: false,
@@ -388,24 +375,24 @@ function applyChange(
     case "create_table":
       throw new SchemaError("invalid_request", "create_table is built on its own");
     case "rename_table":
-      plan.renameTable.push(alter(`RENAME TO ${ident(change.to.table)}`));
+      plan.statements.push(alter(`RENAME TO ${ident(change.to.table)}`));
       return;
     case "table_comment":
-      plan.comments.push(commentOn(env, `TABLE ${tableName}`, change.comment));
+      plan.statements.push(commentOn(env, `TABLE ${tableName}`, change.comment));
       return;
     case "table_options":
       return;
     case "add_column":
-      plan.addColumns.push(alter(`ADD COLUMN ${columnDefinition(env, change.column)}`));
+      plan.statements.push(alter(`ADD COLUMN ${columnDefinition(env, change.column)}`));
       if (change.column.after !== null) plan.positionIgnored = true;
       if (change.column.comment !== "") {
         const target = `COLUMN ${tableName}.${ident(change.column.name)}`;
-        plan.comments.push(commentOn(env, target, change.column.comment));
+        plan.statements.push(commentOn(env, target, change.column.comment));
       }
       return;
     case "drop_column": {
       const name = change.column.name;
-      plan.dropColumns.push(alter(`DROP COLUMN ${ident(name)}`));
+      plan.statements.push(alter(`DROP COLUMN ${ident(name)}`));
       plan.reasons.push(`Drops column "${name}"`);
       const blocked = ctx.incoming.filter((fk) => fk.refColumns.includes(name)).length;
       if (blocked > 0) {
@@ -415,59 +402,61 @@ function applyChange(
       return;
     }
     case "rename_column":
-      plan.alterColumns.push(alter(`RENAME COLUMN ${ident(change.from)} TO ${ident(change.to)}`));
+      plan.statements.push(alter(`RENAME COLUMN ${ident(change.from)} TO ${ident(change.to)}`));
       return;
     case "alter_column": {
       for (const clause of alterColumnClauses(env, change, plan)) {
-        plan.alterColumns.push(alter(clause));
+        plan.statements.push(alter(clause));
       }
       if (change.changed.includes("position")) plan.positionIgnored = true;
       if (change.changed.includes("comment")) {
         const target = `COLUMN ${tableName}.${ident(change.after.name)}`;
-        plan.comments.push(commentOn(env, target, change.after.comment));
+        plan.statements.push(commentOn(env, target, change.after.comment));
       }
       return;
     }
     case "set_primary_key": {
-      if (change.hadPrimaryKey) {
+      if (change.hadPrimaryKey && !plan.primaryKeyDropped) {
         const existing = ctx.original?.primaryKey?.name ?? `${ctx.original?.ref.table}_pkey`;
-        plan.dropPrimaryKey.push(alter(`DROP CONSTRAINT ${ident(existing)}`));
+        plan.statements.push(alter(`DROP CONSTRAINT ${ident(existing)}`));
+        plan.primaryKeyDropped = true;
       }
-      plan.addPrimaryKey.push(alter(`ADD ${primaryKeyClause(change.primaryKey)}`));
+      plan.statements.push(alter(`ADD ${primaryKeyClause(change.primaryKey)}`));
       return;
     }
     case "drop_primary_key": {
       const name = change.primaryKey.name ?? `${ctx.original?.ref.table}_pkey`;
-      plan.dropPrimaryKey.push(alter(`DROP CONSTRAINT ${ident(name)}`));
+      plan.statements.push(alter(`DROP CONSTRAINT ${ident(name)}`));
+      plan.primaryKeyDropped = true;
       plan.warnings.push("Dropping the primary key may break foreign keys that reference it.");
       return;
     }
     case "add_index":
-      plan.addConstraints.push(createIndex(env, tableName, change.index));
+      plan.statements.push(createIndex(env, tableName, change.index));
       return;
     case "drop_index":
-      plan.dropDependants.push(`DROP INDEX ${table({ schema, table: change.index.name })}`);
+      plan.statements.push(`DROP INDEX ${table({ schema, table: change.index.name })}`);
       plan.reasons.push(`Drops index "${change.index.name}"`);
       return;
     case "rename_index":
-      plan.addConstraints.push(
+      plan.statements.push(
         `ALTER INDEX ${table({ schema, table: change.from })} RENAME TO ${ident(change.to)}`,
       );
       return;
     case "add_check":
-      plan.addConstraints.push(
+      plan.statements.push(
         alter(`ADD ${checkConstraint(change.check.name, change.check.expression)}`),
       );
       return;
     case "drop_check":
-      plan.dropDependants.push(alter(`DROP CONSTRAINT ${ident(change.check.name)}`));
+      plan.statements.push(alter(`DROP CONSTRAINT ${ident(change.check.name)}`));
       plan.reasons.push(`Drops check "${change.check.name}"`);
       return;
     case "add_fk":
-      plan.addConstraints.push(alter(`ADD ${foreignKeyClause(change.foreignKey)}`));
+      plan.statements.push(alter(`ADD ${foreignKeyClause(change.foreignKey)}`));
       return;
     case "drop_fk":
-      plan.dropDependants.push(alter(`DROP CONSTRAINT ${ident(change.foreignKey.name)}`));
+      plan.statements.push(alter(`DROP CONSTRAINT ${ident(change.foreignKey.name)}`));
       plan.reasons.push(`Drops foreign key "${change.foreignKey.name}"`);
       return;
   }
@@ -496,16 +485,5 @@ export function buildPostgres(changes: Change[], ctx: PostgresBuildContext): Sch
   const tableName = table(ctx.original?.ref ?? ctx.ref);
   const plan = newPlan();
   for (const change of changes) applyChange(env, change, tableName, ctx, plan);
-  const statements = [
-    ...plan.dropDependants,
-    ...plan.dropPrimaryKey,
-    ...plan.dropColumns,
-    ...plan.alterColumns,
-    ...plan.addColumns,
-    ...plan.addPrimaryKey,
-    ...plan.addConstraints,
-    ...plan.comments,
-    ...plan.renameTable,
-  ];
-  return previewOf(statements, plan);
+  return previewOf(plan.statements, plan);
 }
