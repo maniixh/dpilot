@@ -20,6 +20,7 @@ import {
 import { parseType } from "./type-grammar.ts";
 import { SchemaError } from "./types.ts";
 
+/** Changes come out in apply order; see `diff`. */
 export interface DiffContext {
   dialect: Dialect;
   userTypes: ReadonlySet<string>;
@@ -42,8 +43,8 @@ export type Change =
       after: DraftColumn;
       changed: ColumnChangeKey[];
     }
-  | { kind: "set_primary_key"; primaryKey: PrimaryKeyDesign; hadPrimaryKey: boolean }
   | { kind: "drop_primary_key"; primaryKey: PrimaryKeyDesign }
+  | { kind: "add_primary_key"; primaryKey: PrimaryKeyDesign }
   | { kind: "add_index"; index: DraftIndex }
   | { kind: "drop_index"; index: IndexDesign }
   | { kind: "rename_index"; from: string; to: string }
@@ -95,12 +96,22 @@ function checkLimit(what: string, count: number, max: number): void {
   if (count > max) throw invalid(`A table can have at most ${max} ${what}`);
 }
 
-function normalizeType(dialect: Dialect, text: string, userTypes: ReadonlySet<string>): string {
-  const parsed = parseType(dialect, text, userTypes);
-  return parsed.ok ? parsed.canonical : text.trim().replace(/\s+/g, " ").toLowerCase();
+function rawType(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-function validateDraft(draft: TableDraft, ctx: DiffContext, key: KeyFn): void {
+function normalizeType(dialect: Dialect, text: string, userTypes: ReadonlySet<string>): string {
+  const parsed = parseType(dialect, text, userTypes);
+  return parsed.ok ? parsed.canonical : rawType(text);
+}
+
+/** `typeKept` marks columns whose type text equals the original's, so it needs no re-parsing. */
+function validateDraft(
+  draft: TableDraft,
+  ctx: DiffContext,
+  key: KeyFn,
+  typeKept: (column: DraftColumn) => boolean,
+): void {
   checkName(ctx, "table", draft.ref.table);
   checkLimit("columns", draft.columns.length, SCHEMA_LIMITS.columns);
   checkLimit("indexes", draft.indexes.length, SCHEMA_LIMITS.indexes);
@@ -109,8 +120,8 @@ function validateDraft(draft: TableDraft, ctx: DiffContext, key: KeyFn): void {
 
   for (const column of draft.columns) {
     checkName(ctx, "column", column.name);
-    const parsed = parseType(ctx.dialect, column.type, ctx.userTypes);
-    if (!parsed.ok) throw invalid(`Column "${column.name}": ${parsed.message}`);
+    const parsed = typeKept(column) ? null : parseType(ctx.dialect, column.type, ctx.userTypes);
+    if (parsed && !parsed.ok) throw invalid(`Column "${column.name}": ${parsed.message}`);
     if (column.default.kind === "expression") checkExpression("default", column.default.sql);
     checkExpression("generated", column.generated?.expression ?? null);
   }
@@ -226,8 +237,10 @@ function changedColumnKeys(
   ctx: DiffContext,
 ): ColumnChangeKey[] {
   const changed: ColumnChangeKey[] = [];
-  const normalize = (text: string) => normalizeType(ctx.dialect, text, ctx.userTypes);
-  if (normalize(before.type) !== normalize(after.type)) changed.push("type");
+  if (rawType(before.type) !== rawType(after.type)) {
+    const normalize = (text: string) => normalizeType(ctx.dialect, text, ctx.userTypes);
+    if (normalize(before.type) !== normalize(after.type)) changed.push("type");
+  }
   if (before.nullable !== after.nullable) changed.push("nullable");
   if (!sameDefault(before.default, after.default)) changed.push("default");
   if (before.comment !== after.comment) changed.push("comment");
@@ -307,9 +320,11 @@ function diffTable(original: TableDesign, draft: TableDraft, ctx: DiffContext): 
   for (const { draft: after, original: before } of columns.pairs) {
     renames.set(key(before.name), after.name);
   }
+  // A dropped column maps to a name no draft column can have, so anything using it looks changed.
+  for (const dropped of columns.dropped) renames.set(key(dropped.name), `\0${dropped.name}`);
   const renamed = (name: string) => renames.get(key(name)) ?? name;
 
-  const columnRenames: Change[] = [];
+  const columnRenames: Extract<Change, { kind: "rename_column" }>[] = [];
   const columnAlters: Change[] = [];
   for (const { draft: after, original: before } of columns.pairs) {
     const rename = before.name !== after.name;
@@ -325,7 +340,7 @@ function diffTable(original: TableDesign, draft: TableDraft, ctx: DiffContext): 
 
   const indexes = matchByOriginalName("index", key, original.indexes, draft.indexes);
   const indexDrops: Change[] = indexes.dropped.map((index) => ({ kind: "drop_index", index }));
-  const indexRenames: Change[] = [];
+  const indexRenames: Extract<Change, { kind: "rename_index" }>[] = [];
   const indexAdds: Change[] = indexes.added.map((index) => ({ kind: "add_index", index }));
   for (const { draft: after, original: before } of indexes.pairs) {
     const redefined = indexDefinitionChanged(before, after, renamed, key);
@@ -345,7 +360,11 @@ function diffTable(original: TableDesign, draft: TableDraft, ctx: DiffContext): 
   const checkDrops: Change[] = checks.dropped.map((check) => ({ kind: "drop_check", check }));
   const checkAdds: Change[] = checks.added.map((check) => ({ kind: "add_check", check }));
   for (const { draft: after, original: before } of checks.pairs) {
-    if (before.name !== after.name || before.expression.trim() !== after.expression.trim()) {
+    if (
+      before.name !== after.name ||
+      before.expression.trim() !== after.expression.trim() ||
+      columns.dropped.some((column) => mentionsName(before.expression, column.name, key))
+    ) {
       checkDrops.push({ kind: "drop_check", check: before });
       checkAdds.push({ kind: "add_check", check: after });
     }
@@ -364,20 +383,23 @@ function diffTable(original: TableDesign, draft: TableDraft, ctx: DiffContext): 
     }
   }
 
-  if (draft.ref.table !== original.ref.table) {
-    changes.push({ kind: "rename_table", from: original.ref, to: draft.ref });
-  }
+  const pk = primaryKeyChanges(original.primaryKey, draft.primaryKey, renamed, key);
   changes.push(...fkDrops, ...checkDrops, ...indexDrops);
-  changes.push(...primaryKeyChanges(original.primaryKey, draft.primaryKey, renamed, key));
+  if (pk.drop) changes.push(pk.drop);
   changes.push(...columns.dropped.map((column): Change => ({ kind: "drop_column", column })));
-  changes.push(...columnRenames, ...columnAlters);
+  changes.push(...orderRenames(columnRenames, key), ...columnAlters);
   changes.push(...columns.added.map((column): Change => ({ kind: "add_column", column })));
-  changes.push(...indexRenames, ...indexAdds, ...checkAdds, ...fkAdds);
+  if (pk.add) changes.push(pk.add);
+  changes.push(...orderRenames(indexRenames, key), ...indexAdds);
+  changes.push(...checkAdds, ...fkAdds);
   if (original.comment !== draft.comment) {
     changes.push({ kind: "table_comment", comment: draft.comment });
   }
   const options = changedOptions(original.options, draft.options);
   if (Object.keys(options).length > 0) changes.push({ kind: "table_options", options });
+  if (draft.ref.table !== original.ref.table) {
+    changes.push({ kind: "rename_table", from: original.ref, to: draft.ref });
+  }
   return changes;
 }
 
@@ -386,17 +408,44 @@ function primaryKeyChanges(
   after: PrimaryKeyDesign | null,
   renamed: (name: string) => string,
   key: KeyFn,
-): Change[] {
-  if (before === null && after === null) return [];
-  if (before !== null && after === null) return [{ kind: "drop_primary_key", primaryKey: before }];
-  if (after === null) return [];
+): { drop: Change | null; add: Change | null } {
+  if (before === null) {
+    return { drop: null, add: after && { kind: "add_primary_key", primaryKey: after } };
+  }
+  const drop: Change = { kind: "drop_primary_key", primaryKey: before };
+  if (after === null) return { drop, add: null };
   const same =
-    before !== null &&
     sameList(before.columns.map(renamed), after.columns, key) &&
     (after.name === null || after.name === before.name);
   return same
-    ? []
-    : [{ kind: "set_primary_key", primaryKey: after, hadPrimaryKey: before !== null }];
+    ? { drop: null, add: null }
+    : { drop, add: { kind: "add_primary_key", primaryKey: after } };
+}
+
+/** Orders renames so each target name is free; a cycle (a swap) can't be done in one apply. */
+function orderRenames<T extends { from: string; to: string }>(
+  renames: readonly T[],
+  key: KeyFn,
+): T[] {
+  const pending = [...renames];
+  const ordered: T[] = [];
+  while (pending.length > 0) {
+    const index = pending.findIndex((rename) =>
+      pending.every((other) => other === rename || key(other.from) !== key(rename.to)),
+    );
+    const next = pending[index];
+    if (!next) {
+      throw invalid("Swapping names isn't supported in one apply; rename in two steps.");
+    }
+    pending.splice(index, 1);
+    ordered.push(next);
+  }
+  return ordered;
+}
+
+function mentionsName(expression: string, name: string, key: KeyFn): boolean {
+  const tokens = expression.match(/[\p{L}\p{N}_$]+/gu) ?? [];
+  return tokens.some((token) => key(token) === key(name));
 }
 
 function changedOptions(before: TableOptions, after: TableOptions): Partial<TableOptions> {
@@ -407,9 +456,25 @@ function changedOptions(before: TableOptions, after: TableOptions): Partial<Tabl
   return changed;
 }
 
+/**
+ * Changes come out in apply order:
+ * 1. drop_fk, drop_check, drop_index, drop_primary_key
+ * 2. drop_column
+ * 3. rename_column (each target name free), then alter_column (under its new name)
+ * 4. add_column, then add_primary_key
+ * 5. rename_index (each target name free), add_index, add_check, add_fk
+ * 6. table_comment, table_options
+ * 7. rename_table
+ * A create has the single `create_table`.
+ */
 export function diff(original: TableDesign | null, draft: TableDraft, ctx: DiffContext): Change[] {
   const key = keyFor(ctx.dialect);
-  validateDraft(draft, ctx, key);
+  const originalColumns = new Map((original?.columns ?? []).map((c) => [key(c.name), c]));
+  validateDraft(draft, ctx, key, (column) => {
+    const before =
+      column.originalName === null ? undefined : originalColumns.get(key(column.originalName));
+    return before !== undefined && rawType(before.type) === rawType(column.type);
+  });
   if (original === null) {
     if (draft.originalRef !== null) throw invalid("A new table cannot have an original table");
     const named = [

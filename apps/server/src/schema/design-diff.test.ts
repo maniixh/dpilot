@@ -220,18 +220,120 @@ describe("design diff", () => {
     expect(kinds(design, draft)).toEqual(["drop_fk", "drop_check", "add_check", "add_fk"]);
   });
 
-  test("primary key changes carry whether one existed", () => {
+  test("primary key changes drop the old key early and add the new one after columns", () => {
     const design = fixture();
     const draft = draftOf(design);
     draft.primaryKey = { name: null, columns: ["id", "user_id"] };
-    const [change] = diff(design, draft, ctx);
-    expect(change).toEqual({
-      kind: "set_primary_key",
-      primaryKey: { name: null, columns: ["id", "user_id"] },
-      hadPrimaryKey: true,
-    });
+    expect(diff(design, draft, ctx)).toEqual([
+      { kind: "drop_primary_key", primaryKey: { name: null, columns: ["id"] } },
+      { kind: "add_primary_key", primaryKey: { name: null, columns: ["id", "user_id"] } },
+    ]);
     draft.primaryKey = null;
     expect(kinds(design, draft)).toEqual(["drop_primary_key"]);
+  });
+
+  test("chained column renames run with each target name free", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    draft.columns[2] = { ...draft.columns[2]!, name: "status" };
+    draft.columns[3] = { ...draft.columns[3]!, name: "state" };
+    const renames = diff(design, draft, ctx).filter((c) => c.kind === "rename_column");
+    expect(renames).toEqual([
+      { kind: "rename_column", from: "status", to: "state" },
+      { kind: "rename_column", from: "note", to: "status" },
+    ]);
+  });
+
+  test("swapping column or index names is rejected", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    draft.columns[2] = { ...draft.columns[2]!, name: "status" };
+    draft.columns[3] = { ...draft.columns[3]!, name: "note" };
+    expect(failure(() => diff(design, draft, ctx))).toContain("Swapping");
+
+    const withTwo = fixture();
+    withTwo.indexes.push({ ...withTwo.indexes[0]!, name: "idx_b" });
+    const indexDraft = draftOf(withTwo);
+    indexDraft.indexes[0] = { ...indexDraft.indexes[0]!, name: "idx_b" };
+    indexDraft.indexes[1] = { ...indexDraft.indexes[1]!, name: "idx_user" };
+    expect(failure(() => diff(withTwo, indexDraft, ctx))).toContain("Swapping");
+  });
+
+  test("chained index renames are ordered", () => {
+    const design = fixture();
+    design.indexes.push({ ...design.indexes[0]!, name: "idx_b" });
+    const draft = draftOf(design);
+    draft.indexes[0] = { ...draft.indexes[0]!, name: "idx_b" };
+    draft.indexes[1] = { ...draft.indexes[1]!, name: "idx_c" };
+    const renames = diff(design, draft, ctx);
+    expect(renames).toEqual([
+      { kind: "rename_index", from: "idx_b", to: "idx_c" },
+      { kind: "rename_index", from: "idx_user", to: "idx_b" },
+    ]);
+  });
+
+  test("a dropped column re-added under the same name redoes what used it", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    draft.columns[1] = { ...draft.columns[1]!, originalName: null };
+    draft.checks[0] = { ...draft.checks[0]!, expression: "id > 0" };
+    design.checks.push({ name: "chk_user", expression: "user_id > 0" });
+    draft.checks.push({ name: "chk_user", expression: "user_id > 0", originalName: "chk_user" });
+    draft.primaryKey = { name: null, columns: ["id"] };
+    const list = kinds(design, draft);
+    expect(list).toEqual([
+      "drop_fk",
+      "drop_check",
+      "drop_index",
+      "drop_column",
+      "add_column",
+      "add_index",
+      "add_check",
+      "add_fk",
+    ]);
+
+    const pkDesign = fixture();
+    pkDesign.primaryKey = { name: null, columns: ["user_id"] };
+    const pkDraft = draftOf(pkDesign);
+    pkDraft.columns[1] = { ...pkDraft.columns[1]!, originalName: null };
+    expect(kinds(pkDesign, pkDraft)).toContain("drop_primary_key");
+    expect(kinds(pkDesign, pkDraft)).toContain("add_primary_key");
+  });
+
+  test("changes come out in apply order with the table rename last", () => {
+    const design = fixture();
+    const draft = draftOf(design);
+    draft.ref = { schema: null, table: "orders2" };
+    draft.comment = "New";
+    draft.primaryKey = { name: null, columns: ["user_id"] };
+    draft.columns = [
+      ...draft.columns.filter((c) => c.name !== "note"),
+      { ...draft.columns[3]!, name: "extra", originalName: null },
+    ];
+    draft.columns[2] = { ...draft.columns[2]!, name: "state", nullable: false };
+    draft.indexes[0] = { ...draft.indexes[0]!, unique: true };
+    expect(kinds(design, draft)).toEqual([
+      "drop_index",
+      "drop_primary_key",
+      "drop_column",
+      "rename_column",
+      "alter_column",
+      "add_column",
+      "add_primary_key",
+      "add_index",
+      "table_comment",
+      "rename_table",
+    ]);
+  });
+
+  test("unchanged existing types are not re-parsed", () => {
+    const design = fixture();
+    design.columns[2] = column("note", "regclass_thing(4326)");
+    const draft = draftOf(design);
+    draft.columns[3] = { ...draft.columns[3]!, comment: "x" };
+    expect(kinds(design, draft)).toEqual(["alter_column"]);
+    draft.columns[2] = { ...draft.columns[2]!, type: "regclass_other" };
+    expect(failure(() => diff(design, draft, ctx))).toContain("note");
   });
 
   test("table comment and options carry only what changed", () => {
