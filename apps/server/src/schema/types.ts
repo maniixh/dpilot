@@ -1,4 +1,12 @@
-import type { DdlFailure, SchemaErrorCode } from "@dpilot/shared";
+import type {
+  ApplyResult,
+  DdlFailure,
+  SchemaErrorCode,
+  SchemaOptions,
+  TableDesign,
+  TableRef,
+} from "@dpilot/shared";
+import type { LiteralMode } from "./literals.ts";
 
 export class SchemaError extends Error {
   override name = "SchemaError";
@@ -13,4 +21,17 @@ export class SchemaError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Reads one engine's catalog and runs the statements the builders produced. */
+export interface SchemaAdapter {
+  design(db: string, ref: TableRef): Promise<TableDesign>;
+  ddl(db: string, ref: TableRef): Promise<string>;
+  options(db: string): Promise<SchemaOptions>;
+  literalMode(db: string): Promise<LiteralMode>;
+  /** Throws `SchemaError("ddl_failed")` with `applied` and `notRun` filled in. */
+  run(db: string, statements: string[], atomic: boolean): Promise<ApplyResult>;
+  /** Existing user-defined type names in `schema` (Postgres); empty elsewhere. */
+  userTypes(db: string, schema: string | null): Promise<Set<string>>;
+  close(): Promise<void>;
 }

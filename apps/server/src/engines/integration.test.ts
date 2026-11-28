@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { EngineId, QueryRequest } from "@dpilot/shared";
+import type { DraftColumn, EngineId, QueryRequest, TableDesign, TableDraft } from "@dpilot/shared";
 import { generatePassword, isPortFree } from "../cli/runtime.ts";
 import type { ConnectionConfig } from "../connections/types.ts";
 import { createDockerClient } from "../docker/client.ts";
@@ -9,11 +9,23 @@ import { createInstanceService } from "../instances/service.ts";
 import { bunSessionFactory } from "../query/bun-session.ts";
 import { createQueryService } from "../query/service.ts";
 import type { QueryService } from "../query/types.ts";
+import type { SchemaAdapter } from "../schema/types.ts";
 import { openStore } from "../store/database.ts";
 import { createHistoryStore } from "../store/history.ts";
+import {
+  applyDraft,
+  column,
+  draftOf,
+  index,
+  newDraft,
+  previewDraft,
+  refFor,
+} from "../testing/schema-fixtures.ts";
 import { bunSqlFactory } from "./bun-sql.ts";
-import { createAdapter, createDataAdapter } from "./registry.ts";
+import { createAdapter, createDataAdapter, createSchemaAdapter } from "./registry.ts";
 import { type DataAdapter, TargetError } from "./types.ts";
+
+const SCRATCH_DB = "dpilot_m4_check";
 
 const SETUP_TIMEOUT_MS = 600_000;
 
@@ -470,6 +482,221 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           });
         });
       }
+    });
+
+    describe(`${fixture.engine} schema`, () => {
+      const pg = fixture.engine === "postgres";
+      const ref = (table: string) => refFor(fixture.engine, table);
+      const collation = pg ? null : "utf8mb4_general_ci";
+      const text = (name: string, extra: Partial<DraftColumn> = {}) =>
+        column(name, pg ? "character varying(100)" : "varchar(100)", { collation, ...extra });
+      const int = (name: string, extra: Partial<DraftColumn> = {}) =>
+        column(name, pg ? "integer" : "int", extra);
+      const idColumn = () =>
+        int("id", {
+          nullable: false,
+          autoIncrement: pg ? "identity_by_default" : "auto_increment",
+        });
+      const schemaAdapter = () => {
+        const adapter = createSchemaAdapter({ ...config(), database: SCRATCH_DB }, bunSqlFactory, {
+          managed: true,
+          readOnly: false,
+        });
+        return adapter;
+      };
+      const admin = () => bunSqlFactory(config(), "app");
+
+      beforeAll(async () => {
+        const client = admin();
+        try {
+          await client.query(`DROP DATABASE IF EXISTS ${SCRATCH_DB}`);
+          await client.query(`CREATE DATABASE ${SCRATCH_DB}`);
+        } finally {
+          await client.close();
+        }
+      });
+
+      afterAll(async () => {
+        const client = admin();
+        try {
+          await client.query(`DROP DATABASE IF EXISTS ${SCRATCH_DB}`);
+        } finally {
+          await client.close();
+        }
+      });
+
+      async function create(adapter: SchemaAdapter, draft: TableDraft): Promise<TableDesign> {
+        await applyDraft(adapter, fixture.engine, SCRATCH_DB, null, draft);
+        return adapter.design(SCRATCH_DB, draft.ref);
+      }
+
+      test("an unchanged design yields no statements", async () => {
+        const adapter = schemaAdapter();
+        try {
+          const draft = newDraft(
+            ref("m4_all"),
+            [
+              idColumn(),
+              text("title", { nullable: false, comment: "it's a \\ title" }),
+              int("qty", { nullable: false, default: { kind: "literal", text: "7" } }),
+              text("note"),
+            ],
+            {
+              comment: "all attributes",
+              primaryKey: { name: null, columns: ["id"] },
+              indexes: [
+                index("idx_title", [{ column: "title", direction: "asc", length: null }], {
+                  unique: true,
+                }),
+              ],
+              checks: [{ name: "chk_qty", expression: "qty >= 0", originalName: null }],
+            },
+          );
+          const design = await create(adapter, draft);
+          expect(design.columns.every((c) => c.editable)).toBe(true);
+          const preview = await previewDraft(
+            adapter,
+            fixture.engine,
+            SCRATCH_DB,
+            design,
+            draftOf(design),
+          );
+          expect(preview.statements).toEqual([]);
+          expect(design.comment).toBe("all attributes");
+          expect(design.primaryKey?.columns).toEqual(["id"]);
+          expect(design.columns.find((c) => c.name === "title")?.comment).toBe("it's a \\ title");
+          const again = await adapter.design(SCRATCH_DB, draft.ref);
+          expect(again.version).toBe(design.version);
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      test("round-trips a comment with quotes and backslashes", async () => {
+        const adapter = schemaAdapter();
+        try {
+          const comment = `a 'quoted' \\ back\\slash "double"`;
+          const draft = newDraft(ref("m4_comment"), [idColumn(), text("name", { comment })], {
+            comment,
+            primaryKey: { name: null, columns: ["id"] },
+          });
+          const design = await create(adapter, draft);
+          expect(design.comment).toBe(comment);
+          expect(design.columns.find((c) => c.name === "name")?.comment).toBe(comment);
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      if (!pg) {
+        test("keeps untouched MySQL column attributes", async () => {
+          const adapter = schemaAdapter();
+          try {
+            const draft = newDraft(
+              ref("m4_attrs"),
+              [
+                idColumn(),
+                text("label", { comment: "kept", invisible: true }),
+                column("touched_at", "timestamp", {
+                  nullable: false,
+                  default: { kind: "expression", sql: "CURRENT_TIMESTAMP" },
+                  onUpdate: "CURRENT_TIMESTAMP",
+                }),
+              ],
+              { primaryKey: { name: null, columns: ["id"] } },
+            );
+            const design = await create(adapter, draft);
+            const label = design.columns.find((c) => c.name === "label");
+            expect(label).toMatchObject({ comment: "kept", invisible: true, collation });
+            const edited = draftOf(design);
+            edited.columns = edited.columns.map((c) =>
+              c.name === "id" ? { ...c, comment: "renamed id" } : c,
+            );
+            const altered = await applyDraft(adapter, fixture.engine, SCRATCH_DB, design, edited);
+            expect(altered.length).toBeGreaterThan(0);
+            const after = await adapter.design(SCRATCH_DB, draft.ref);
+            expect(after.columns.find((c) => c.name === "label")).toMatchObject({
+              comment: "kept",
+              invisible: true,
+              collation,
+            });
+            expect(after.columns.find((c) => c.name === "touched_at")?.onUpdate).toBe(
+              design.columns.find((c) => c.name === "touched_at")?.onUpdate,
+            );
+          } finally {
+            await adapter.close();
+          }
+        });
+      }
+
+      test("creates, alters and drops a table with an FK and full-text index", async () => {
+        const adapter = schemaAdapter();
+        try {
+          const parent = await create(
+            adapter,
+            newDraft(ref("m4_parent"), [idColumn()], {
+              primaryKey: { name: null, columns: ["id"] },
+            }),
+          );
+          const body = text("body");
+          const draft = newDraft(
+            ref("m4_child"),
+            [idColumn(), int("parent_id", { nullable: false }), body],
+            {
+              primaryKey: { name: null, columns: ["id"] },
+              indexes: [
+                index("idx_parent", [{ column: "parent_id", direction: "asc", length: null }]),
+                index("ft_body", [{ column: "body", direction: "asc", length: null }], {
+                  method: pg ? "gin" : "fulltext",
+                  fulltextConfig: pg ? "english" : null,
+                }),
+              ],
+              foreignKeys: [
+                {
+                  name: "fk_child_parent",
+                  columns: ["parent_id"],
+                  refSchema: pg ? "public" : null,
+                  refTable: parent.ref.table,
+                  refColumns: ["id"],
+                  onDelete: "cascade",
+                  onUpdate: "restrict",
+                  originalName: null,
+                },
+              ],
+            },
+          );
+          const design = await create(adapter, draft);
+          expect(design.foreignKeys).toHaveLength(1);
+          expect(design.foreignKeys[0]).toMatchObject({
+            name: "fk_child_parent",
+            onDelete: "cascade",
+          });
+          expect(design.indexes.map((i) => i.name)).toContain("ft_body");
+          const incoming = await adapter.design(SCRATCH_DB, parent.ref);
+          expect(incoming.incomingForeignKeys.map((f) => f.name)).toEqual(["fk_child_parent"]);
+
+          const edited = draftOf(design);
+          edited.columns.push(int("extra"));
+          edited.foreignKeys = [];
+          const applied = await applyDraft(adapter, fixture.engine, SCRATCH_DB, design, edited);
+          expect(applied.length).toBeGreaterThan(0);
+          const altered = await adapter.design(SCRATCH_DB, draft.ref);
+          expect(altered.columns.map((c) => c.name)).toContain("extra");
+          expect(altered.foreignKeys).toEqual([]);
+
+          const q = (name: string) => (pg ? `"public"."${name}"` : `\`${name}\``);
+          await adapter.run(
+            SCRATCH_DB,
+            [`DROP TABLE ${q("m4_child")}`, `DROP TABLE ${q("m4_parent")}`],
+            pg,
+          );
+          await expect(adapter.design(SCRATCH_DB, draft.ref)).rejects.toMatchObject({
+            code: "not_found",
+          });
+        } finally {
+          await adapter.close();
+        }
+      });
     });
   }
 

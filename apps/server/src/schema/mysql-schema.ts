@@ -1,0 +1,450 @@
+import type {
+  CheckDesign,
+  ColumnDesign,
+  DefaultValue,
+  EngineId,
+  FkAction,
+  ForeignKeyDesign,
+  IncomingForeignKey,
+  IndexDesign,
+  IndexPart,
+  PrimaryKeyDesign,
+  SchemaOptions,
+  TableDesign,
+  TableRef,
+} from "@dpilot/shared";
+import { z } from "zod";
+import type { ConnectionConfig } from "../connections/types.ts";
+import { qualified } from "../engines/dialect.ts";
+import { numberish, parseRows, textish } from "../engines/rows.ts";
+import type { AdapterContext, SqlClient, SqlClientFactory } from "../engines/types.ts";
+import { clientCache, guardedSchema, runStatements } from "./catalog.ts";
+import { schemaFeatures } from "./features.ts";
+import type { LiteralMode } from "./literals.ts";
+import { parseType, TYPE_NAMES } from "./type-grammar.ts";
+import { type SchemaAdapter, SchemaError } from "./types.ts";
+import { designVersion } from "./version.ts";
+
+type MysqlEngine = Extract<EngineId, "mysql" | "mariadb">;
+
+const TABLE_SQL =
+  "SELECT TABLE_TYPE AS type, ENGINE AS engine, TABLE_COLLATION AS collation, " +
+  "AUTO_INCREMENT AS autoIncrement, TABLE_COMMENT AS comment " +
+  "FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+const COLUMNS_SQL =
+  "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, DATA_TYPE AS dataType, " +
+  "IS_NULLABLE AS nullable, COLUMN_DEFAULT AS defaultValue, EXTRA AS extra, " +
+  "COLUMN_COMMENT AS comment, COLLATION_NAME AS collation, " +
+  "GENERATION_EXPRESSION AS generation " +
+  "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? " +
+  "ORDER BY ORDINAL_POSITION";
+const INDEX_COLUMNS =
+  "INDEX_NAME AS indexName, NON_UNIQUE AS nonUnique, SEQ_IN_INDEX AS seq, " +
+  "COLUMN_NAME AS `column`, COLLATION AS collation, SUB_PART AS subPart, " +
+  "INDEX_TYPE AS indexType, INDEX_COMMENT AS comment";
+// Functional key parts and invisible indexes exist from MySQL 8.0.13.
+const INDEXES_SQL = (functional: boolean) =>
+  `SELECT ${INDEX_COLUMNS}, ${
+    functional
+      ? "EXPRESSION AS expression, IS_VISIBLE AS visible"
+      : "NULL AS expression, NULL AS visible"
+  } FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ` +
+  "ORDER BY INDEX_NAME, SEQ_IN_INDEX";
+const CHECKS_SQL = (engine: MysqlEngine) =>
+  engine === "mariadb"
+    ? "SELECT CONSTRAINT_NAME AS name, CHECK_CLAUSE AS expression " +
+      "FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? " +
+      "ORDER BY CONSTRAINT_NAME"
+    : "SELECT c.CONSTRAINT_NAME AS name, c.CHECK_CLAUSE AS expression " +
+      "FROM information_schema.CHECK_CONSTRAINTS c " +
+      "JOIN information_schema.TABLE_CONSTRAINTS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA " +
+      "AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' " +
+      "WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? ORDER BY c.CONSTRAINT_NAME";
+const FOREIGN_KEY_SELECT =
+  "SELECT k.CONSTRAINT_NAME AS name, k.TABLE_SCHEMA AS fromSchema, k.TABLE_NAME AS fromTable, " +
+  "k.ORDINAL_POSITION AS ord, k.COLUMN_NAME AS `column`, " +
+  "k.REFERENCED_TABLE_SCHEMA AS refSchema, k.REFERENCED_TABLE_NAME AS refTable, " +
+  "k.REFERENCED_COLUMN_NAME AS refColumn, r.UPDATE_RULE AS onUpdate, r.DELETE_RULE AS onDelete " +
+  "FROM information_schema.KEY_COLUMN_USAGE k " +
+  "JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA " +
+  "AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME ";
+const OUTGOING_SQL = `${FOREIGN_KEY_SELECT}WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION`;
+const INCOMING_SQL = `${FOREIGN_KEY_SELECT}WHERE k.REFERENCED_TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME = ? ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`;
+const ENGINES_SQL =
+  "SELECT ENGINE AS name FROM information_schema.ENGINES " +
+  "WHERE SUPPORT IN ('YES', 'DEFAULT') ORDER BY ENGINE";
+const CHARSETS_SQL =
+  "SELECT CHARACTER_SET_NAME AS name, DEFAULT_COLLATE_NAME AS defaultCollation " +
+  "FROM information_schema.CHARACTER_SETS ORDER BY CHARACTER_SET_NAME";
+const COLLATIONS_SQL =
+  "SELECT COLLATION_NAME AS name, CHARACTER_SET_NAME AS charset " +
+  "FROM information_schema.COLLATIONS ORDER BY COLLATION_NAME";
+
+const tableRow = z.object({
+  type: textish,
+  engine: textish.nullable(),
+  collation: textish.nullable(),
+  autoIncrement: textish.nullable(),
+  comment: textish,
+});
+const columnRow = z.object({
+  name: textish,
+  type: textish,
+  dataType: textish,
+  nullable: textish,
+  defaultValue: textish.nullable(),
+  extra: textish,
+  comment: textish,
+  collation: textish.nullable(),
+  generation: textish.nullable(),
+});
+const indexRow = z.object({
+  indexName: textish,
+  nonUnique: numberish,
+  seq: numberish,
+  column: textish.nullable(),
+  collation: textish.nullable(),
+  subPart: numberish.nullable(),
+  indexType: textish,
+  comment: textish.nullable(),
+  expression: textish.nullable(),
+  visible: textish.nullable(),
+});
+const checkRow = z.object({ name: textish, expression: textish });
+const foreignKeyRow = z.object({
+  name: textish,
+  fromSchema: textish,
+  fromTable: textish,
+  ord: numberish,
+  column: textish,
+  refSchema: textish,
+  refTable: textish,
+  refColumn: textish,
+  onUpdate: textish,
+  onDelete: textish,
+});
+
+export type MysqlColumnRow = z.output<typeof columnRow>;
+export type MysqlIndexRow = z.output<typeof indexRow>;
+export type MysqlForeignKeyRow = z.output<typeof foreignKeyRow>;
+
+const SPATIAL_TYPES = new Set([
+  "geometry",
+  "point",
+  "linestring",
+  "polygon",
+  "multipoint",
+  "multilinestring",
+  "multipolygon",
+  "geometrycollection",
+]);
+const CURRENT_TIMESTAMP = /^(?:current_timestamp|now|localtime|localtimestamp)(?:\(\d?\))?$/i;
+const NUMBER = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+const ESCAPES: Record<string, string> = { n: "\n", r: "\r", t: "\t", "0": "\0", Z: "\x1a" };
+
+function version(text: string): [number, number, number] | null {
+  const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(text.replace(/^5\.5\.5-/, ""));
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)] : null;
+}
+
+/** Functional key parts and invisible indexes arrived in MySQL 8.0.13. */
+function hasFunctionalIndexes(engine: MysqlEngine, serverVersion: string): boolean {
+  const parts = version(serverVersion);
+  if (engine !== "mysql" || !parts) return false;
+  const [major, minor, patch] = parts;
+  return major > 8 || (major === 8 && (minor > 0 || patch >= 13));
+}
+
+/** Reads a MariaDB `COLUMN_DEFAULT` string literal; its escapes are `''` and backslashes. */
+function unquoteMariadb(text: string): string {
+  const inner = text.slice(1, -1);
+  let result = "";
+  for (let i = 0; i < inner.length; i++) {
+    const char = inner.charAt(i);
+    const next = inner.charAt(i + 1);
+    if (char === "'" && next === "'") {
+      result += "'";
+      i++;
+    } else if (char === "\\" && next !== "") {
+      result += ESCAPES[next] ?? next;
+      i++;
+    } else {
+      result += char;
+    }
+  }
+  return result;
+}
+
+function isQuoted(text: string): boolean {
+  return text.length >= 2 && text.startsWith("'") && text.endsWith("'");
+}
+
+export function mysqlDefault(row: MysqlColumnRow, engine: MysqlEngine): DefaultValue {
+  const raw = row.defaultValue;
+  // Neither server tells an implicit default from DEFAULT NULL, so both read as none.
+  if (raw === null || row.generation) return { kind: "none" };
+  if (engine === "mariadb") {
+    if (raw === "NULL") return { kind: "none" };
+    if (isQuoted(raw)) return { kind: "literal", text: unquoteMariadb(raw) };
+    if (NUMBER.test(raw)) return { kind: "literal", text: raw };
+    return { kind: "expression", sql: raw };
+  }
+  const timestamp = ["datetime", "timestamp"].includes(row.dataType.toLowerCase());
+  if (/DEFAULT_GENERATED/i.test(row.extra) || (timestamp && CURRENT_TIMESTAMP.test(raw))) {
+    return { kind: "expression", sql: raw };
+  }
+  return { kind: "literal", text: raw };
+}
+
+function readOnlyReason(row: MysqlColumnRow, def: DefaultValue): string | null {
+  const dataType = row.dataType.toLowerCase();
+  if (SPATIAL_TYPES.has(dataType)) return "Spatial columns can't be edited here.";
+  if (/compressed/i.test(`${row.type} ${row.extra}`)) {
+    return "Compressed columns can't be edited here.";
+  }
+  if (dataType === "bit" && def.kind === "literal") return "BIT defaults can't be edited here.";
+  if (!parseType("mysql", row.type, new Set()).ok) {
+    return `The type ${row.type} isn't supported by the designer.`;
+  }
+  return null;
+}
+
+export function mysqlColumn(row: MysqlColumnRow, engine: MysqlEngine): ColumnDesign {
+  const generatedKind = /\b(virtual|stored|persistent)\b/i.exec(row.extra)?.[1]?.toLowerCase();
+  const generated =
+    generatedKind && row.generation
+      ? {
+          kind: generatedKind === "virtual" ? ("virtual" as const) : ("stored" as const),
+          expression: row.generation,
+        }
+      : null;
+  const def = mysqlDefault(row, engine);
+  const reason = readOnlyReason(row, def);
+  return {
+    name: row.name,
+    type: row.type,
+    nullable: row.nullable.toUpperCase() === "YES",
+    default: def,
+    comment: row.comment,
+    collation: row.collation,
+    generated,
+    autoIncrement: /\bauto_increment\b/i.test(row.extra) ? "auto_increment" : "none",
+    onUpdate: /on update\s+(\S+)/i.exec(row.extra)?.[1] ?? null,
+    invisible: /\binvisible\b/i.test(row.extra),
+    editable: reason === null,
+    reason,
+  };
+}
+
+const INDEX_METHODS: Record<string, IndexDesign["method"]> = {
+  BTREE: "btree",
+  HASH: "hash",
+  FULLTEXT: "fulltext",
+  SPATIAL: "spatial",
+};
+
+function indexPart(row: MysqlIndexRow): IndexPart {
+  if (row.column === null) return { expression: row.expression ?? "" };
+  return {
+    column: row.column,
+    direction: row.collation === "D" ? "desc" : "asc",
+    length: row.subPart,
+  };
+}
+
+function indexReason(rows: readonly MysqlIndexRow[]): string | null {
+  const [first] = rows;
+  if (!first) return null;
+  const method = INDEX_METHODS[first.indexType.toUpperCase()];
+  if (method === undefined) return `${first.indexType} indexes can't be edited here.`;
+  if (method === "spatial") return "Spatial indexes can't be edited here.";
+  if (first.visible?.toUpperCase() === "NO") return "Invisible indexes can't be edited here.";
+  if (first.comment) return "Indexes with a comment can't be edited here.";
+  return null;
+}
+
+export function mysqlKeys(rows: readonly MysqlIndexRow[]): {
+  primaryKey: PrimaryKeyDesign | null;
+  indexes: IndexDesign[];
+} {
+  const groups = new Map<string, MysqlIndexRow[]>();
+  for (const row of rows) groups.set(row.indexName, [...(groups.get(row.indexName) ?? []), row]);
+  let primaryKey: PrimaryKeyDesign | null = null;
+  const indexes: IndexDesign[] = [];
+  for (const [name, group] of groups) {
+    const ordered = [...group].sort((a, b) => a.seq - b.seq);
+    if (name === "PRIMARY") {
+      primaryKey = { name: null, columns: ordered.map((row) => row.column ?? "") };
+      continue;
+    }
+    const reason = indexReason(ordered);
+    const first = ordered[0];
+    indexes.push({
+      name,
+      unique: first?.nonUnique === 0,
+      method: INDEX_METHODS[first?.indexType.toUpperCase() ?? ""] ?? "btree",
+      parts: ordered.map(indexPart),
+      predicate: null,
+      fulltextConfig: null,
+      editable: reason === null,
+      reason,
+    });
+  }
+  return { primaryKey, indexes };
+}
+
+const FK_ACTIONS: Record<string, FkAction> = {
+  "NO ACTION": "no_action",
+  RESTRICT: "restrict",
+  CASCADE: "cascade",
+  "SET NULL": "set_null",
+  "SET DEFAULT": "set_default",
+};
+
+function fkAction(text: string): FkAction {
+  return FK_ACTIONS[text.toUpperCase()] ?? "no_action";
+}
+
+function groupForeignKeys(rows: readonly MysqlForeignKeyRow[]): MysqlForeignKeyRow[][] {
+  const groups = new Map<string, MysqlForeignKeyRow[]>();
+  for (const row of rows) {
+    const id = `${row.fromSchema}\0${row.fromTable}\0${row.name}`;
+    groups.set(id, [...(groups.get(id) ?? []), row]);
+  }
+  return [...groups.values()].map((group) => [...group].sort((a, b) => a.ord - b.ord));
+}
+
+export function mysqlForeignKeys(rows: readonly MysqlForeignKeyRow[], db: string) {
+  const foreignKeys: ForeignKeyDesign[] = [];
+  for (const group of groupForeignKeys(rows)) {
+    const [first] = group;
+    if (!first) continue;
+    foreignKeys.push({
+      name: first.name,
+      columns: group.map((row) => row.column),
+      refSchema: first.refSchema === db ? null : first.refSchema,
+      refTable: first.refTable,
+      refColumns: group.map((row) => row.refColumn),
+      onDelete: fkAction(first.onDelete),
+      onUpdate: fkAction(first.onUpdate),
+    });
+  }
+  return foreignKeys;
+}
+
+export function mysqlIncomingForeignKeys(
+  rows: readonly MysqlForeignKeyRow[],
+  db: string,
+): IncomingForeignKey[] {
+  return groupForeignKeys(rows).flatMap((group): IncomingForeignKey[] => {
+    const [first] = group;
+    if (!first) return [];
+    return [
+      {
+        name: first.name,
+        fromSchema: first.fromSchema === db ? null : first.fromSchema,
+        fromTable: first.fromTable,
+        columns: group.map((row) => row.column),
+        refColumns: group.map((row) => row.refColumn),
+      },
+    ];
+  });
+}
+
+export function createMysqlSchemaAdapter(
+  config: ConnectionConfig,
+  factory: SqlClientFactory,
+  ctx: AdapterContext,
+): SchemaAdapter {
+  const engine: MysqlEngine = config.engine === "mariadb" ? "mariadb" : "mysql";
+  const clients = clientCache(config, factory);
+  let serverVersion: Promise<string> | null = null;
+
+  const versionOf = (sql: SqlClient): Promise<string> => {
+    serverVersion ??= sql
+      .query("SELECT VERSION() AS version")
+      .then((rows) => String(rows[0]?.version ?? ""));
+    return serverVersion;
+  };
+
+  async function checks(sql: SqlClient, db: string, ref: TableRef): Promise<CheckDesign[]> {
+    const features = schemaFeatures(engine, await versionOf(sql));
+    if (!features.checks) return [];
+    const rows = parseRows(checkRow, await sql.query(CHECKS_SQL(engine), [db, ref.table]));
+    return rows.map((row) => ({ name: row.name, expression: row.expression }));
+  }
+
+  async function read(db: string, ref: TableRef): Promise<TableDesign> {
+    const sql = clients.get(db);
+    const params = [db, ref.table];
+    const [table] = parseRows(tableRow, await sql.query(TABLE_SQL, params));
+    if (!table) throw new SchemaError("not_found", `Table ${ref.table} doesn't exist.`);
+    if (table.type.toUpperCase().includes("VIEW")) {
+      throw new SchemaError("unsupported", `${ref.table} is a view; only tables can be designed.`);
+    }
+    const functional = hasFunctionalIndexes(engine, await versionOf(sql));
+    const columns = parseRows(columnRow, await sql.query(COLUMNS_SQL, params));
+    const keyRows = parseRows(indexRow, await sql.query(INDEXES_SQL(functional), params));
+    const outgoing = parseRows(foreignKeyRow, await sql.query(OUTGOING_SQL, params));
+    const incoming = parseRows(foreignKeyRow, await sql.query(INCOMING_SQL, params));
+    const { primaryKey, indexes } = mysqlKeys(keyRows);
+    const body = {
+      ref: { schema: null, table: ref.table },
+      comment: table.comment,
+      options: {
+        engine: table.engine,
+        collation: table.collation,
+        autoIncrement: table.autoIncrement,
+      },
+      columns: columns.map((row) => mysqlColumn(row, engine)),
+      primaryKey,
+      indexes,
+      checks: await checks(sql, db, ref),
+      foreignKeys: mysqlForeignKeys(outgoing, db),
+      incomingForeignKeys: mysqlIncomingForeignKeys(incoming, db),
+    };
+    return { ...body, triggers: [], version: await designVersion(body) };
+  }
+
+  return {
+    design: (db, ref) => guardedSchema(config, ctx, () => read(db, ref)),
+    ddl: (db, ref) =>
+      guardedSchema(config, ctx, async () => {
+        const sql = clients.get(db);
+        const target = qualified("mysql", { schema: null, table: ref.table });
+        const result = await sql.execute(`SHOW CREATE TABLE ${target}`);
+        return `${String(result.rows[0]?.[1] ?? "")};\n`;
+      }),
+    options: (db) =>
+      guardedSchema(config, ctx, async (): Promise<SchemaOptions> => {
+        const sql = clients.get(db);
+        const engines = parseRows(z.object({ name: textish }), await sql.query(ENGINES_SQL));
+        const charsets = parseRows(
+          z.object({ name: textish, defaultCollation: textish }),
+          await sql.query(CHARSETS_SQL),
+        );
+        const collations = parseRows(
+          z.object({ name: textish, charset: textish.nullable() }),
+          await sql.query(COLLATIONS_SQL),
+        );
+        return {
+          engines: engines.map((row) => row.name),
+          charsets,
+          collations,
+          types: [...TYPE_NAMES.mysql],
+          fulltextConfigs: [],
+          features: schemaFeatures(engine, await versionOf(sql)),
+        };
+      }),
+    literalMode: (db) =>
+      guardedSchema(config, ctx, async (): Promise<LiteralMode> => {
+        const [row] = await clients.get(db).query("SELECT @@sql_mode AS mode");
+        const mode = String(row?.mode ?? "");
+        return { dialect: "mysql", backslashEscapes: !/NO_BACKSLASH_ESCAPES/i.test(mode) };
+      }),
+    run: (db, statements, atomic) =>
+      runStatements(config, ctx, clients.get(db), statements, atomic),
+    userTypes: async () => new Set(),
+    close: () => clients.close(),
+  };
+}
