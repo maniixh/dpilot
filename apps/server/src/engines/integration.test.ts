@@ -290,7 +290,7 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         }
       };
 
-      /** Every row as column → cell, ordered by id. */
+      /** Every row as column â†’ cell, ordered by id. */
       const readGrid = (adapter: DataAdapter) =>
         adapter.rows(DATA_DB, { ref, ...noFilter, sort: [], offset: 0, limit: 100 });
       const column = async (adapter: DataAdapter, name: string) => {
@@ -693,6 +693,200 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           await expect(adapter.design(SCRATCH_DB, draft.ref)).rejects.toMatchObject({
             code: "not_found",
           });
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      /** Applies the edit, re-reads, and checks the re-read design diffs to nothing. */
+      async function applyAndReread(
+        adapter: SchemaAdapter,
+        design: TableDesign,
+        edited: TableDraft,
+      ): Promise<TableDesign> {
+        const applied = await applyDraft(adapter, fixture.engine, SCRATCH_DB, design, edited);
+        expect(applied.length).toBeGreaterThan(0);
+        const reread = await adapter.design(SCRATCH_DB, edited.ref);
+        const again = await previewDraft(
+          adapter,
+          fixture.engine,
+          SCRATCH_DB,
+          reread,
+          draftOf(reread),
+        );
+        expect(again.statements).toEqual([]);
+        return reread;
+      }
+
+      const parentOf = (adapter: SchemaAdapter, name: string) =>
+        create(
+          adapter,
+          newDraft(ref(name), [idColumn()], { primaryKey: { name: null, columns: ["id"] } }),
+        );
+
+      const fkTo = (parent: TableDesign, column: string, name: string) => ({
+        name,
+        columns: [column],
+        refSchema: pg ? "public" : null,
+        refTable: parent.ref.table,
+        refColumns: ["id"],
+        onDelete: "no_action" as const,
+        onUpdate: "no_action" as const,
+        originalName: null,
+      });
+
+      if (pg) {
+        test("changes a text default column to integer with USING", async () => {
+          const adapter = schemaAdapter();
+          try {
+            const draft = newDraft(
+              ref("m4_using"),
+              [
+                idColumn(),
+                column("status", "text", { default: { kind: "literal", text: "active" } }),
+              ],
+              { primaryKey: { name: null, columns: ["id"] } },
+            );
+            const design = await create(adapter, draft);
+            await adapter.run(
+              SCRATCH_DB,
+              [`INSERT INTO "public"."m4_using" ("status") VALUES ('7')`],
+              true,
+            );
+            const edited = draftOf(design);
+            edited.columns = edited.columns.map((c) =>
+              c.name === "status"
+                ? {
+                    ...c,
+                    type: "integer",
+                    using: "status::integer",
+                    default: { kind: "literal", text: "0" },
+                  }
+                : c,
+            );
+            const reread = await applyAndReread(adapter, design, edited);
+            const status = reread.columns.find((c) => c.name === "status");
+            expect(status?.type).toBe("integer");
+            expect(status?.default).toEqual({ kind: "literal", text: "0" });
+          } finally {
+            await adapter.close();
+          }
+        });
+
+        test("changes the primary key to include a new column", async () => {
+          const adapter = schemaAdapter();
+          try {
+            const design = await create(
+              adapter,
+              newDraft(ref("m4_pk"), [idColumn()], {
+                primaryKey: { name: null, columns: ["id"] },
+              }),
+            );
+            const edited = draftOf(design);
+            edited.columns.push(
+              int("tenant", { nullable: false, default: { kind: "literal", text: "0" } }),
+            );
+            edited.primaryKey = {
+              name: edited.primaryKey?.name ?? null,
+              columns: ["id", "tenant"],
+            };
+            const reread = await applyAndReread(adapter, design, edited);
+            expect(reread.primaryKey?.columns).toEqual(["id", "tenant"]);
+          } finally {
+            await adapter.close();
+          }
+        });
+      }
+
+      if (!pg) {
+        test("redefines an index that backs a foreign key", async () => {
+          const adapter = schemaAdapter();
+          try {
+            const parent = await parentOf(adapter, "m4_idxfk_parent");
+            const design = await create(
+              adapter,
+              newDraft(ref("m4_idxfk"), [idColumn(), int("a"), int("b")], {
+                primaryKey: { name: null, columns: ["id"] },
+                indexes: [index("idx_a", [{ column: "a", direction: "asc", length: null }])],
+                foreignKeys: [fkTo(parent, "a", "fk_a")],
+              }),
+            );
+            const edited = draftOf(design);
+            edited.indexes = edited.indexes.map((i) =>
+              i.name === "idx_a"
+                ? { ...i, parts: [...i.parts, { column: "b", direction: "asc", length: null }] }
+                : i,
+            );
+            const reread = await applyAndReread(adapter, design, edited);
+            expect(reread.foreignKeys.map((f) => f.name)).toEqual(["fk_a"]);
+            expect(reread.indexes.find((i) => i.name === "idx_a")?.parts).toHaveLength(2);
+          } finally {
+            await adapter.close();
+          }
+        });
+      }
+
+      test("replaces a check constraint with a changed one", async () => {
+        const adapter = schemaAdapter();
+        try {
+          const design = await create(
+            adapter,
+            newDraft(ref("m4_check"), [idColumn(), int("qty")], {
+              primaryKey: { name: null, columns: ["id"] },
+              checks: [{ name: "chk_m4_check", expression: "qty >= 0", originalName: null }],
+            }),
+          );
+          const edited = draftOf(design);
+          edited.checks = [{ name: "chk_m4_check2", expression: "qty >= 1", originalName: null }];
+          const reread = await applyAndReread(adapter, design, edited);
+          expect(reread.checks.map((c) => c.name)).toEqual(["chk_m4_check2"]);
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      test("applies a chained column rename", async () => {
+        const adapter = schemaAdapter();
+        try {
+          const design = await create(
+            adapter,
+            newDraft(ref("m4_chain"), [idColumn(), int("a"), text("b")], {
+              primaryKey: { name: null, columns: ["id"] },
+            }),
+          );
+          const edited = draftOf(design);
+          edited.columns = edited.columns.map((c) =>
+            c.name === "b" ? { ...c, name: "c" } : c.name === "a" ? { ...c, name: "b" } : c,
+          );
+          const reread = await applyAndReread(adapter, design, edited);
+          expect(reread.columns.map((c) => c.name)).toEqual(["id", "b", "c"]);
+          expect(reread.columns.find((c) => c.name === "b")?.type).toBe(
+            design.columns.find((c) => c.name === "a")?.type,
+          );
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      test("replaces an indexed foreign-key column with a same-named new one", async () => {
+        const adapter = schemaAdapter();
+        try {
+          const parent = await parentOf(adapter, "m4_swap_parent");
+          const design = await create(
+            adapter,
+            newDraft(ref("m4_swap"), [idColumn(), int("user_id")], {
+              primaryKey: { name: null, columns: ["id"] },
+              indexes: [index("idx_user", [{ column: "user_id", direction: "asc", length: null }])],
+              foreignKeys: [fkTo(parent, "user_id", "fk_user")],
+            }),
+          );
+          const edited = draftOf(design);
+          edited.columns = edited.columns.map((c) =>
+            c.name === "user_id" ? { ...c, originalName: null } : c,
+          );
+          const reread = await applyAndReread(adapter, design, edited);
+          expect(reread.indexes.map((i) => i.name)).toContain("idx_user");
+          expect(reread.foreignKeys.map((f) => f.name)).toEqual(["fk_user"]);
         } finally {
           await adapter.close();
         }
