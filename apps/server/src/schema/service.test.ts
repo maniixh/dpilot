@@ -6,6 +6,8 @@ import type {
   TableDesign,
   TableDraft,
   TableRef,
+  TriggerDesign,
+  TriggerInput,
 } from "@dpilot/shared";
 import type { ConnectionConfig } from "../connections/types.ts";
 import type { AdapterContext } from "../engines/types.ts";
@@ -54,6 +56,7 @@ let readOnly: boolean;
 let touched: number;
 let invalidated: string[];
 let engine: EngineId;
+let functionUsers: number;
 
 const adapter: SchemaAdapter = {
   design: async () => {
@@ -79,6 +82,7 @@ const adapter: SchemaAdapter = {
     return { applied: statements };
   },
   userTypes: async () => new Set(),
+  functionUsers: async () => functionUsers,
   closeDatabase: async () => {},
   close: async () => {},
 };
@@ -120,6 +124,7 @@ beforeEach(() => {
   invalidated = [];
   forgotten = [];
   engine = "mysql";
+  functionUsers = 1;
 });
 
 function dropBody(): TableDraft {
@@ -330,4 +335,82 @@ test("schemas exist only on Postgres and apply atomically there", async () => {
     }),
   ).rejects.toMatchObject({ code: "confirmation_required" });
   expect(ran).toEqual([{ statements: ['CREATE SCHEMA "sales"'], atomic: true }]);
+});
+
+const trigger: TriggerInput = {
+  name: "audit",
+  timing: "after",
+  events: ["insert"],
+  level: "row",
+  when: null,
+  body: "SET @n = 1",
+};
+const withTrigger = (extra: Partial<TriggerDesign> = {}): TriggerDesign => ({
+  ...trigger,
+  functionName: null,
+  managed: false,
+  editable: true,
+  reason: null,
+  version: "t1",
+  ...extra,
+});
+
+test("a trigger is created in the URL's database whatever schema the ref names", async () => {
+  const other = { schema: "billing", table: "notes" };
+  const request = { ref: other, op: "create", trigger, originalName: null, version: null } as const;
+  const preview = await service.triggerPreview("c.1", "app", request);
+  expect(preview.statements).toEqual([
+    "CREATE TRIGGER `audit` AFTER INSERT ON `notes` FOR EACH ROW SET @n = 1",
+  ]);
+  await service.triggerApply("c.1", "app", request);
+  expect(ran).toEqual([{ statements: preview.statements, atomic: false }]);
+  expect(invalidated).toEqual(["c.1/app"]);
+});
+
+test("replacing or dropping a trigger needs confirmation and its current version", async () => {
+  current = { ...designOf("v1"), triggers: [withTrigger()] };
+  const replace = { ref, op: "replace", trigger, originalName: "audit", version: "t1" } as const;
+  await expect(service.triggerApply("c.1", "app", replace)).rejects.toMatchObject({
+    code: "confirmation_required",
+  });
+  expect(ran).toEqual([]);
+  await service.triggerApply("c.1", "app", { ...replace, confirmed: true });
+  expect(ran[0]?.statements[0]).toBe("DROP TRIGGER `audit`");
+  await expect(
+    service.triggerApply("c.1", "app", { ...replace, version: "old", confirmed: true }),
+  ).rejects.toMatchObject({ code: "stale_design" });
+  expect(ran).toHaveLength(1);
+});
+
+test("a Postgres trigger drop keeps a function other triggers still use", async () => {
+  engine = "postgres";
+  const managed = withTrigger({ functionName: "dpilot_trg_12345678", managed: true });
+  current = { ...designOf("v1"), ref: { schema: "public", table: "notes" }, triggers: [managed] };
+  const drop = {
+    ref: { schema: null, table: "notes" },
+    op: "drop",
+    trigger,
+    originalName: "audit",
+    version: "t1",
+    confirmed: true,
+  } as const;
+  await service.triggerApply("c.1", "app", drop);
+  expect(ran[0]?.statements).toHaveLength(2);
+  expect(ran[0]?.atomic).toBe(true);
+  functionUsers = 2;
+  await service.triggerApply("c.1", "app", drop);
+  expect(ran[1]?.statements).toEqual(['DROP TRIGGER "audit" ON "public"."notes"']);
+});
+
+test("refuses trigger changes on a read-only connection", async () => {
+  readOnly = true;
+  const request = { ref, op: "create", trigger, originalName: null, version: null } as const;
+  await expect(service.triggerPreview("c.1", "app", request)).rejects.toMatchObject({
+    code: "read_only",
+  });
+  await expect(service.triggerApply("c.1", "app", request)).rejects.toMatchObject({
+    code: "read_only",
+  });
+  expect(touched).toBe(0);
+  expect(ran).toEqual([]);
 });

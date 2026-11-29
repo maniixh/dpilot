@@ -13,6 +13,7 @@ import type {
   TableOpRequest,
   TableRef,
   TargetId,
+  TriggerOpRequest,
 } from "@dpilot/shared";
 import type { AdapterContext } from "../engines/types.ts";
 import type { Explorer } from "../explorer/types.ts";
@@ -21,6 +22,7 @@ import { diff } from "./design-diff.ts";
 import { buildMysql } from "./mysql-ddl.ts";
 import { buildPostgres } from "./postgres-ddl.ts";
 import { buildTableOp } from "./table-ops.ts";
+import { buildTrigger } from "./triggers.ts";
 import { type SchemaAdapter, SchemaError } from "./types.ts";
 
 export interface SchemaService {
@@ -35,6 +37,8 @@ export interface SchemaService {
   databaseApply(target: TargetId, request: DatabaseOpRequest): Promise<ApplyResult>;
   schemaPreview(target: TargetId, db: string, request: SchemaOpRequest): Promise<SchemaPreview>;
   schemaApply(target: TargetId, db: string, request: SchemaOpRequest): Promise<ApplyResult>;
+  triggerPreview(target: TargetId, db: string, request: TriggerOpRequest): Promise<SchemaPreview>;
+  triggerApply(target: TargetId, db: string, request: TriggerOpRequest): Promise<ApplyResult>;
 }
 
 export type SchemaHost = Pick<Explorer, "schema" | "invalidate" | "forgetDatabase" | "resolve">;
@@ -172,6 +176,27 @@ export function createSchemaService(host: SchemaHost): SchemaService {
     }
   }
 
+  /** Reads the table's triggers (and who else uses the target's function), then builds the op. */
+  async function triggerPlan(
+    adapter: SchemaAdapter,
+    engine: EngineId,
+    db: string,
+    request: TriggerOpRequest,
+  ): Promise<SchemaPreview> {
+    const ref = resolvedRef(engine, request.ref);
+    const { triggers } = await adapter.design(db, ref);
+    const target = triggers.find(
+      (item) => item.name === (request.originalName ?? request.trigger.name),
+    );
+    const fn = request.op === "create" ? null : (target?.functionName ?? null);
+    const users = fn !== null && target?.managed ? await adapter.functionUsers(db, ref, fn) : 0;
+    return buildTrigger(dialectOf(engine), request, {
+      ref,
+      triggers,
+      functionInUse: users > 1,
+    });
+  }
+
   return {
     design: (target, db, ref) => host.schema(target, (adapter) => adapter.design(db, ref)),
     ddl: (target, db, ref) => host.schema(target, (adapter) => adapter.ddl(db, ref)),
@@ -238,6 +263,15 @@ export function createSchemaService(host: SchemaHost): SchemaService {
       change(target, async (adapter, engine) => {
         requirePostgres(engine);
         const preview = buildSchemaOp(request.op);
+        return execute(target, adapter, engine, db, preview, request.confirmed ?? false);
+      }),
+
+    triggerPreview: (target, db, request) =>
+      change(target, (adapter, engine) => triggerPlan(adapter, engine, db, request)),
+
+    triggerApply: (target, db, request) =>
+      change(target, async (adapter, engine) => {
+        const preview = await triggerPlan(adapter, engine, db, request);
         return execute(target, adapter, engine, db, preview, request.confirmed ?? false);
       }),
   };

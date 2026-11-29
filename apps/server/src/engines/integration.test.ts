@@ -1160,7 +1160,156 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         }
       });
 
+      test("creates, replaces and drops a trigger that fires", async () => {
+        const adapter = schemaAdapter();
+        const service = serviceFor(adapter);
+        const triggerOp = (
+          op: "create" | "replace" | "drop",
+          body: string,
+          design: TableDesign | null,
+          name = "m4_trg",
+        ) => {
+          const old = design?.triggers.find((item) => item.name === "m4_trg");
+          return {
+            ref: ref("m4_trg_t"),
+            op,
+            trigger: {
+              name,
+              timing: "before" as const,
+              events: ["insert" as const],
+              level: "row" as const,
+              when: null,
+              body,
+            },
+            originalName: old?.name ?? null,
+            version: old?.version ?? null,
+            confirmed: true,
+          };
+        };
+        const noteAfterInsert = async () => {
+          await raw("DELETE FROM m4_trg_t");
+          await raw("INSERT INTO m4_trg_t (id) VALUES (1)");
+          const [row] = await rawQuery("SELECT note FROM m4_trg_t WHERE id = 1");
+          return row?.note;
+        };
+        const body = (note: string) =>
+          pg ? `BEGIN NEW.note := '${note}'; RETURN NEW; END` : `SET NEW.note = '${note}'`;
+        try {
+          await raw("CREATE TABLE m4_trg_t (id INT PRIMARY KEY, note VARCHAR(20))");
+          const read = () => service.design("t", SCRATCH_DB, ref("m4_trg_t"));
+          await service.triggerApply("t", SCRATCH_DB, triggerOp("create", body("one"), null));
+          const created = await read();
+          expect(created.triggers).toHaveLength(1);
+          expect(created.triggers[0]).toMatchObject({
+            name: "m4_trg",
+            timing: "before",
+            events: ["insert"],
+            level: "row",
+            editable: true,
+          });
+          expect(created.triggers[0]?.body).toContain("one");
+          if (pg) expect(created.triggers[0]).toMatchObject({ managed: true });
+          expect(await noteAfterInsert()).toBe("one");
+
+          const replace = triggerOp("replace", body("two"), created);
+          await service.triggerApply("t", SCRATCH_DB, { ...replace, confirmed: true });
+          const replaced = await read();
+          expect(replaced.triggers[0]?.body).toContain("two");
+          expect(await noteAfterInsert()).toBe("two");
+          // The old version is stale once replaced.
+          await expect(
+            service.triggerApply("t", SCRATCH_DB, { ...replace, confirmed: true }),
+          ).rejects.toMatchObject({ code: "stale_design" });
+
+          const drop = triggerOp("drop", "", replaced);
+          await expect(
+            service.triggerApply("t", SCRATCH_DB, { ...drop, confirmed: false }),
+          ).rejects.toMatchObject({ code: "confirmation_required" });
+          await service.triggerApply("t", SCRATCH_DB, drop);
+          expect((await read()).triggers).toEqual([]);
+          expect(await noteAfterInsert()).toBeNull();
+          if (pg) {
+            const left = await rawQuery(
+              "SELECT 1 FROM pg_proc WHERE proname LIKE 'dpilot_trg_%' AND prosrc LIKE '%two%'",
+            );
+            expect(left).toEqual([]);
+          }
+        } finally {
+          await raw("DROP TABLE IF EXISTS m4_trg_t");
+          await adapter.close();
+        }
+      });
+
+      test("a trigger op on a missing table is not_found and refuses read-only", async () => {
+        const adapter = schemaAdapter();
+        try {
+          const request = {
+            ref: ref("m4_no_such_table"),
+            op: "create" as const,
+            trigger: {
+              name: "x",
+              timing: "after" as const,
+              events: ["insert" as const],
+              level: "row" as const,
+              when: null,
+              body: pg ? "BEGIN RETURN NEW; END" : "SET @a = 1",
+            },
+            originalName: null,
+            version: null,
+          };
+          await expect(
+            serviceFor(adapter).triggerApply("t", SCRATCH_DB, request),
+          ).rejects.toMatchObject({ code: "not_found" });
+          await expect(
+            serviceFor(adapter, true).triggerApply("t", SCRATCH_DB, request),
+          ).rejects.toMatchObject({ code: "read_only" });
+        } finally {
+          await adapter.close();
+        }
+      });
+
       if (pg) {
+        test("an unmanaged trigger is read-only but can be dropped, keeping its function", async () => {
+          const adapter = schemaAdapter();
+          const service = serviceFor(adapter);
+          try {
+            await raw(
+              "CREATE TABLE m4_trg_u (id INT PRIMARY KEY)",
+              "CREATE FUNCTION m4_trg_u_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+              "CREATE TRIGGER m4_u AFTER INSERT ON m4_trg_u FOR EACH ROW EXECUTE FUNCTION m4_trg_u_fn()",
+            );
+            const design = await service.design("t", SCRATCH_DB, ref("m4_trg_u"));
+            const [found] = design.triggers;
+            expect(found).toMatchObject({ name: "m4_u", managed: false, editable: false });
+            expect(found?.body).toContain("RETURN NEW");
+            const request = {
+              ref: ref("m4_trg_u"),
+              op: "replace" as const,
+              trigger: {
+                name: "m4_u",
+                timing: "after" as const,
+                events: ["insert" as const],
+                level: "row" as const,
+                when: null,
+                body: "BEGIN RETURN NEW; END",
+              },
+              originalName: "m4_u",
+              version: found?.version ?? null,
+              confirmed: true,
+            };
+            await expect(service.triggerApply("t", SCRATCH_DB, request)).rejects.toMatchObject({
+              code: "unsupported",
+            });
+            await service.triggerApply("t", SCRATCH_DB, { ...request, op: "drop" });
+            expect((await service.design("t", SCRATCH_DB, ref("m4_trg_u"))).triggers).toEqual([]);
+            const kept = await rawQuery("SELECT 1 FROM pg_proc WHERE proname = 'm4_trg_u_fn'");
+            expect(kept).toHaveLength(1);
+          } finally {
+            await raw("DROP TABLE IF EXISTS m4_trg_u", "DROP FUNCTION IF EXISTS m4_trg_u_fn()");
+            await adapter.close();
+          }
+        });
+
         test("creates, renames and drops a schema", async () => {
           const adapter = schemaAdapter();
           const service = serviceFor(adapter);

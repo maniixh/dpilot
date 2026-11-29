@@ -12,6 +12,7 @@ import type {
   SchemaOptions,
   TableDesign,
   TableRef,
+  TriggerDesign,
 } from "@dpilot/shared";
 import { z } from "zod";
 import type { ConnectionConfig } from "../connections/types.ts";
@@ -23,7 +24,7 @@ import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { parseType, TYPE_NAMES } from "./type-grammar.ts";
 import { type SchemaAdapter, SchemaError } from "./types.ts";
-import { designVersion } from "./version.ts";
+import { designVersion, triggerVersion } from "./version.ts";
 
 type MysqlEngine = Extract<EngineId, "mysql" | "mariadb">;
 
@@ -70,6 +71,10 @@ const FOREIGN_KEY_SELECT =
   "AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME ";
 const OUTGOING_SQL = `${FOREIGN_KEY_SELECT}WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION`;
 const INCOMING_SQL = `${FOREIGN_KEY_SELECT}WHERE k.REFERENCED_TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME = ? ORDER BY k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`;
+const TRIGGERS_SQL =
+  "SELECT TRIGGER_NAME AS name, EVENT_MANIPULATION AS event, ACTION_TIMING AS timing, " +
+  "ACTION_STATEMENT AS body FROM information_schema.TRIGGERS " +
+  "WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY ACTION_TIMING, ACTION_ORDER, TRIGGER_NAME";
 const ENGINES_SQL =
   "SELECT ENGINE AS name FROM information_schema.ENGINES " +
   "WHERE SUPPORT IN ('YES', 'DEFAULT') ORDER BY ENGINE";
@@ -123,6 +128,8 @@ const foreignKeyRow = z.object({
   onUpdate: textish,
   onDelete: textish,
 });
+
+const triggerRow = z.object({ name: textish, event: textish, timing: textish, body: textish });
 
 export type MysqlColumnRow = z.output<typeof columnRow>;
 export type MysqlIndexRow = z.output<typeof indexRow>;
@@ -405,6 +412,28 @@ export function mysqlIncomingForeignKeys(
   });
 }
 
+export async function mysqlTriggers(
+  rows: readonly z.output<typeof triggerRow>[],
+): Promise<TriggerDesign[]> {
+  return Promise.all(
+    rows.map(async (row) => {
+      const body = {
+        name: row.name,
+        timing: row.timing.toUpperCase() === "BEFORE" ? ("before" as const) : ("after" as const),
+        events: [row.event.toLowerCase() as "insert" | "update" | "delete"],
+        level: "row" as const,
+        when: null,
+        body: row.body,
+        functionName: null,
+        managed: false,
+        editable: true,
+        reason: null,
+      };
+      return { ...body, version: await triggerVersion(body) };
+    }),
+  );
+}
+
 export function createMysqlSchemaAdapter(
   config: ConnectionConfig,
   factory: SqlClientFactory,
@@ -489,7 +518,12 @@ export function createMysqlSchemaAdapter(
       foreignKeys: mysqlForeignKeys(outgoing, db),
       incomingForeignKeys: mysqlIncomingForeignKeys(incoming, db),
     };
-    return { ...body, triggers: [], version: await designVersion(body) };
+    const triggers = parseRows(triggerRow, await sql.query(TRIGGERS_SQL, params));
+    return {
+      ...body,
+      triggers: await mysqlTriggers(triggers),
+      version: await designVersion(body),
+    };
   }
 
   return {
@@ -531,6 +565,7 @@ export function createMysqlSchemaAdapter(
     run: (db, statements, atomic) =>
       runStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: async () => new Set(),
+    functionUsers: async () => 0,
     closeDatabase: (db) => clients.closeDatabase(db),
     close: () => clients.close(),
   };

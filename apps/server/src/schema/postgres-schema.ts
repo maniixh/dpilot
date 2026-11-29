@@ -11,6 +11,7 @@ import type {
   SchemaOptions,
   TableDesign,
   TableRef,
+  TriggerDesign,
 } from "@dpilot/shared";
 import { z } from "zod";
 import type { ConnectionConfig } from "../connections/types.ts";
@@ -20,9 +21,10 @@ import { clientCache, guardedSchema, runStatements } from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { createTableScript } from "./postgres-ddl.ts";
+import { MANAGED_FUNCTION_COMMENT } from "./triggers.ts";
 import { parseType, TYPE_NAMES } from "./type-grammar.ts";
 import { type SchemaAdapter, SchemaError } from "./types.ts";
-import { designVersion } from "./version.ts";
+import { designVersion, triggerVersion } from "./version.ts";
 
 const DEFAULT_SCHEMA = "public";
 
@@ -103,6 +105,26 @@ const USER_TYPES_SQL = `SELECT t.typname::text AS name
   JOIN pg_namespace n ON n.oid = t.typnamespace
   LEFT JOIN pg_class c ON c.oid = t.typrelid
   WHERE n.nspname = $1 AND (t.typtype IN ('e', 'd', 'r', 'm') OR (t.typtype = 'c' AND c.relkind = 'c'))`;
+const TRIGGERS_SQL = `SELECT t.tgname::text AS name, t.tgtype::int AS type,
+  pg_get_expr(t.tgqual, t.tgrelid) AS "when", p.proname::text AS "functionName",
+  pn.nspname::text AS "functionSchema", p.prosrc AS source, l.lanname::text AS language,
+  obj_description(p.oid, 'pg_proc') AS "functionComment",
+  (t.tgnargs > 0 OR t.tgattr::text <> '' OR t.tgdeferrable OR t.tgconstraint <> 0
+    OR (to_jsonb(t) ->> 'tgnewtable') IS NOT NULL
+    OR (to_jsonb(t) ->> 'tgoldtable') IS NOT NULL) AS odd
+  FROM pg_trigger t
+  JOIN pg_class c ON c.oid = t.tgrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_proc p ON p.oid = t.tgfoid
+  JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  JOIN pg_language l ON l.oid = p.prolang
+  WHERE n.nspname = $1 AND c.relname = $2 AND NOT t.tgisinternal
+  ORDER BY t.tgname`;
+const FUNCTION_USERS_SQL = `SELECT count(*)::int AS total
+  FROM pg_trigger t
+  JOIN pg_proc p ON p.oid = t.tgfoid
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE NOT t.tgisinternal AND n.nspname = $1 AND p.proname = $2`;
 const ENCODINGS_SQL =
   "SELECT DISTINCT pg_encoding_to_char(conforencoding)::text AS name FROM pg_conversion ORDER BY 1";
 const COLLATIONS_SQL = "SELECT DISTINCT collname::text AS name FROM pg_collation ORDER BY 1";
@@ -163,6 +185,17 @@ const indexRow = z.object({
   constraintType: textish.nullable(),
 });
 const nameRow = z.object({ name: textish });
+const triggerRow = z.object({
+  name: textish,
+  type: numberish,
+  when: textish.nullable(),
+  functionName: textish,
+  functionSchema: textish,
+  source: textish,
+  language: textish,
+  functionComment: textish.nullable(),
+  odd: z.boolean(),
+});
 
 export type PostgresColumnRow = z.output<typeof columnRow>;
 export type PostgresConstraintRow = z.output<typeof constraintRow>;
@@ -462,6 +495,59 @@ export function postgresIndexes(rows: readonly PostgresIndexRow[]): IndexDesign[
   });
 }
 
+const TG_ROW = 1;
+const TG_BEFORE = 2;
+const TG_EVENTS = [
+  [4, "insert"],
+  [16, "update"],
+  [8, "delete"],
+  [32, "truncate"],
+] as const;
+const TG_INSTEAD = 64;
+const ODD_REASON =
+  "Has arguments, a column list, deferral or transition tables; edit it in the SQL editor.";
+
+export async function postgresTriggers(
+  rows: readonly z.output<typeof triggerRow>[],
+  schema: string,
+): Promise<TriggerDesign[]> {
+  return Promise.all(
+    rows.map(async (row) => {
+      const sameSchema = row.functionSchema === schema;
+      const functionName = sameSchema
+        ? row.functionName
+        : `${row.functionSchema}.${row.functionName}`;
+      const managed =
+        sameSchema &&
+        row.language === "plpgsql" &&
+        row.functionComment === MANAGED_FUNCTION_COMMENT;
+      const reason = !managed
+        ? `Uses the function ${functionName}, which Dpilot didn't create; edit it in the SQL editor.`
+        : row.odd
+          ? ODD_REASON
+          : null;
+      const body = {
+        name: row.name,
+        timing:
+          (row.type & TG_INSTEAD) !== 0
+            ? ("instead_of" as const)
+            : (row.type & TG_BEFORE) !== 0
+              ? ("before" as const)
+              : ("after" as const),
+        events: TG_EVENTS.filter(([bit]) => (row.type & bit) !== 0).map(([, event]) => event),
+        level: (row.type & TG_ROW) !== 0 ? ("row" as const) : ("statement" as const),
+        when: row.when,
+        body: row.source,
+        functionName,
+        managed,
+        editable: reason === null,
+        reason,
+      };
+      return { ...body, version: await triggerVersion(body) };
+    }),
+  );
+}
+
 export function createPostgresSchemaAdapter(
   config: ConnectionConfig,
   factory: SqlClientFactory,
@@ -506,7 +592,12 @@ export function createPostgresSchemaAdapter(
       foreignKeys: postgresForeignKeys(outgoing),
       incomingForeignKeys: postgresIncomingForeignKeys(incoming),
     };
-    return { ...body, triggers: [], version: await designVersion(body) };
+    const triggers = parseRows(triggerRow, await sql.query(TRIGGERS_SQL, params));
+    return {
+      ...body,
+      triggers: await postgresTriggers(triggers, schema),
+      version: await designVersion(body),
+    };
   }
 
   const literalMode = async (db: string): Promise<LiteralMode> => {
@@ -546,6 +637,11 @@ export function createPostgresSchemaAdapter(
     run: (db, statements, atomic) =>
       runStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: (db, schema) => guardedSchema(config, ctx, () => userTypes(db, schema)),
+    functionUsers: (db, ref, name) =>
+      guardedSchema(config, ctx, async () => {
+        const [row] = await clients.get(db).query(FUNCTION_USERS_SQL, [schemaOf(ref), name]);
+        return Number(row?.total ?? 0);
+      }),
     closeDatabase: (db) => clients.closeDatabase(db),
     close: () => clients.close(),
   };

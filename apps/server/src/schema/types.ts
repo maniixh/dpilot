@@ -34,6 +34,8 @@ export interface SchemaAdapter {
   run(db: string, statements: string[], atomic: boolean): Promise<ApplyResult>;
   /** Existing user-defined type names in `schema` (Postgres); empty elsewhere. */
   userTypes(db: string, schema: string | null): Promise<Set<string>>;
+  /** Triggers (any table) that call the function `name` in the ref's schema; 0 on MySQL. */
+  functionUsers(db: string, ref: TableRef, name: string): Promise<number>;
   /** Closes the client bound to `db`, if any, leaving other databases' clients open. */
   closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;

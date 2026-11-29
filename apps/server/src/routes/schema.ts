@@ -4,6 +4,7 @@ import {
   designPreviewRequestSchema,
   schemaOpRequestSchema,
   tableOpRequestSchema,
+  triggerOpRequestSchema,
 } from "@dpilot/shared";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
@@ -118,6 +119,24 @@ export function schemaRoutes(schema: SchemaService) {
       async (c) => {
         const { target, db } = c.req.valid("param");
         return c.json(await schema.schemaApply(target, db, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:target/db/:db/triggers/preview",
+      zValidator("param", dbParam, invalidRequest),
+      zValidator("json", triggerOpRequestSchema, invalidRequest),
+      async (c) => {
+        const { target, db } = c.req.valid("param");
+        return c.json(await schema.triggerPreview(target, db, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:target/db/:db/triggers/apply",
+      zValidator("param", dbParam, invalidRequest),
+      zValidator("json", triggerOpRequestSchema, invalidRequest),
+      async (c) => {
+        const { target, db } = c.req.valid("param");
+        return c.json(await schema.triggerApply(target, db, c.req.valid("json")));
       },
     );
 }

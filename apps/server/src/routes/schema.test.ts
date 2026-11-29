@@ -13,6 +13,21 @@ const JSON_HEADERS = {
 };
 const REF = { schema: "public", table: "notes" };
 
+const triggerBody = (op: "create" | "replace" | "drop") => ({
+  ref: REF,
+  op,
+  trigger: {
+    name: "audit",
+    timing: "after",
+    events: ["insert"],
+    level: "row",
+    when: null,
+    body: "BEGIN RETURN NEW; END",
+  },
+  originalName: null,
+  version: null,
+});
+
 function setup(overrides: Parameters<typeof buildTestApp>[0] = {}) {
   const ctx = buildTestApp(overrides);
   ctx.engine.addContainer({
@@ -52,6 +67,8 @@ const failing = (error: SchemaError): SchemaService => {
     databaseApply: reject,
     schemaPreview: reject,
     schemaApply: reject,
+    triggerPreview: reject,
+    triggerApply: reject,
   };
 };
 
@@ -153,6 +170,8 @@ test("refuses every mutating route on a read-only connection before touching the
     ["/db/app/design/apply", { draft, version: "v", confirmed: true }],
     ["/db/app/table/preview", { ref: REF, op: { kind: "drop" } }],
     ["/db/app/table/apply", { ref: REF, op: { kind: "drop" }, confirmed: true }],
+    ["/db/app/triggers/preview", triggerBody("create")],
+    ["/db/app/triggers/apply", { ...triggerBody("create"), confirmed: true }],
   ];
   for (const [path, body] of bodies) {
     const res = await post(path, body, target);
@@ -272,4 +291,31 @@ test("database and schema operations preview and apply through the routes", asyn
   });
   expect(schemaPreview.status).toBe(200);
   expect(await schemaPreview.json()).toMatchObject({ statements: ['CREATE SCHEMA "sales"'] });
+});
+
+test("trigger operations validate the body and reach the service", async () => {
+  const seen: unknown[] = [];
+  const preview = { statements: ["S"], warnings: [], destructive: false, destructiveReasons: [] };
+  const service: SchemaService = {
+    ...failing(new SchemaError("not_found", "x")),
+    triggerPreview: async (_target, db, request) => {
+      seen.push([db, request]);
+      return preview;
+    },
+    triggerApply: async () => ({ applied: ["S"] }),
+  };
+  const { post } = setup({ schema: service });
+  const ok = await post("/db/app/triggers/preview", triggerBody("create"));
+  expect(ok.status).toBe(200);
+  expect(await ok.json()).toEqual(preview);
+  expect(seen).toEqual([["app", triggerBody("create")]]);
+  const applied = await post("/db/app/triggers/apply", { ...triggerBody("drop"), confirmed: true });
+  expect(await applied.json()).toEqual({ applied: ["S"] });
+  const body = triggerBody("create");
+  const badTiming = { ...body, trigger: { ...body.trigger, timing: "during" } };
+  const noEvents = { ...body, trigger: { ...body.trigger, events: [] } };
+  const badOp = { ...body, op: "alter" };
+  for (const bad of [badTiming, noEvents, badOp, { ...body, extra: 1 }]) {
+    expect((await post("/db/app/triggers/preview", bad)).status).toBe(400);
+  }
 });
