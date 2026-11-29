@@ -1,10 +1,25 @@
-import { type DatabaseEntry, type EngineId, getEngine, type TargetSummary } from "@dpilot/shared";
-import type { ReactNode } from "react";
-import { Link } from "wouter";
+import {
+  type DatabaseEntry,
+  type Dialect,
+  dialectOf,
+  type EngineId,
+  getEngine,
+  type TargetSummary,
+} from "@dpilot/shared";
+import { type ReactNode, useEffect } from "react";
+import { Link, useLocation } from "wouter";
 import { ApiError } from "../../api/client.ts";
 import { useConnections } from "../../api/connections.ts";
 import { useDatabases, useObjects, useSchemas, useTargets } from "../../api/explorer.ts";
-import { databaseHref, editorHref, tableHref, targetHref } from "./paths.ts";
+import {
+  type DatabaseAction,
+  DatabaseOpFlow,
+  type SchemaAction,
+  SchemaOpFlow,
+} from "../schema/DatabaseDialogs.tsx";
+import { type TableAction, TableOpFlow } from "../schema/TableOpFlow.tsx";
+import { databaseHref, editorHref, newTableHref, tableHref, targetHref } from "./paths.ts";
+import type { RowMenuItem } from "./RowMenu.tsx";
 import { Tree, TreeEmpty, TreeNode, TreeStatus } from "./TreeNode.tsx";
 import { nodeId } from "./tree-model.ts";
 
@@ -144,6 +159,7 @@ function TargetNode({
 }) {
   const id = nodeId([target.id]);
   const engineLabel = getEngine(target.engine).label;
+  const dialect = dialectOf(target.engine);
   return (
     <TreeNode
       id={id}
@@ -154,13 +170,61 @@ function TargetNode({
       hint={
         target.available ? (readOnly ? `${engineLabel} · Read-only` : engineLabel) : target.reason
       }
+      menu={
+        target.available && !readOnly
+          ? {
+              subject: target.label,
+              items: [
+                {
+                  label: "New database",
+                  render: (close) => (
+                    <NewDatabase target={target.id} dialect={dialect} onClose={close} />
+                  ),
+                },
+              ],
+            }
+          : undefined
+      }
     >
-      <Databases target={target.id} engine={target.engine} />
+      <Databases target={target.id} engine={target.engine} readOnly={readOnly} />
     </TreeNode>
   );
 }
 
-function Databases({ target, engine }: { target: string; engine: EngineId }) {
+/** Reads the character sets through any open database, since the options are per database. */
+function NewDatabase(props: { target: string; dialect: Dialect; onClose: () => void }) {
+  const databases = useDatabases(props.target, true);
+  const via = databases.data?.find((db) => db.browsable)?.name;
+  if (via === undefined) return null;
+  return (
+    <DatabaseOpFlow
+      target={props.target}
+      dialect={props.dialect}
+      db={via}
+      action="create"
+      onClose={props.onClose}
+    />
+  );
+}
+
+function GoTo({ href, onDone }: { href: string; onDone: () => void }) {
+  const [, navigate] = useLocation();
+  useEffect(() => {
+    navigate(href);
+    onDone();
+  }, [href, navigate, onDone]);
+  return null;
+}
+
+function Databases({
+  target,
+  engine,
+  readOnly,
+}: {
+  target: string;
+  engine: EngineId;
+  readOnly: boolean;
+}) {
   const query = useDatabases(target, true);
   return (
     <Level query={query} data={query.data}>
@@ -171,12 +235,18 @@ function Databases({ target, engine }: { target: string; engine: EngineId }) {
           <>
             {user.length === 0 && <TreeEmpty>No databases yet.</TreeEmpty>}
             {user.map((db) => (
-              <DatabaseNode key={db.name} target={target} engine={engine} db={db} />
+              <DatabaseNode
+                key={db.name}
+                target={target}
+                engine={engine}
+                db={db}
+                readOnly={readOnly}
+              />
             ))}
             {system.length > 0 && (
               <TreeNode id={nodeId([target, "system"])} label="System databases" expandable>
                 {system.map((db) => (
-                  <DatabaseNode key={db.name} target={target} engine={engine} db={db} />
+                  <DatabaseNode key={db.name} target={target} engine={engine} db={db} readOnly />
                 ))}
               </TreeNode>
             )}
@@ -187,14 +257,45 @@ function Databases({ target, engine }: { target: string; engine: EngineId }) {
   );
 }
 
+function databaseMenu(
+  target: string,
+  engine: EngineId,
+  db: string,
+): { subject: string; items: RowMenuItem[] } {
+  const dialect = dialectOf(engine);
+  const flow = (action: DatabaseAction) => (close: () => void) => (
+    <DatabaseOpFlow target={target} dialect={dialect} db={db} action={action} onClose={close} />
+  );
+  const items: RowMenuItem[] = [];
+  if (dialect === "mysql") {
+    items.push({
+      label: "New table",
+      render: (close) => <GoTo href={newTableHref(target, db, null)} onDone={close} />,
+    });
+    items.push({ label: "Change character set…", render: flow("alter") });
+  } else {
+    items.push({
+      label: "New schema",
+      render: (close) => (
+        <SchemaOpFlow target={target} db={db} schema="" action="create" onClose={close} />
+      ),
+    });
+    items.push({ label: "Rename…", render: flow("rename") });
+  }
+  items.push({ label: "Drop database…", danger: true, render: flow("drop") });
+  return { subject: db, items };
+}
+
 function DatabaseNode({
   target,
   engine,
   db,
+  readOnly,
 }: {
   target: string;
   engine: EngineId;
   db: DatabaseEntry;
+  readOnly: boolean;
 }) {
   return (
     <TreeNode
@@ -203,6 +304,7 @@ function DatabaseNode({
       href={db.browsable ? databaseHref(target, db.name) : undefined}
       expandable={db.browsable}
       hint={db.browsable ? undefined : "Can't open"}
+      menu={db.browsable && !readOnly ? databaseMenu(target, engine, db.name) : undefined}
     >
       <TreeNode
         id={nodeId([target, "db", db.name, "query"])}
@@ -211,15 +313,15 @@ function DatabaseNode({
         expandable={false}
       />
       {engine === "postgres" ? (
-        <Schemas target={target} db={db.name} />
+        <Schemas target={target} db={db.name} readOnly={readOnly} />
       ) : (
-        <Objects target={target} db={db.name} schema={null} />
+        <Objects target={target} db={db.name} schema={null} readOnly={readOnly} />
       )}
     </TreeNode>
   );
 }
 
-function Schemas({ target, db }: { target: string; db: string }) {
+function Schemas({ target, db, readOnly }: { target: string; db: string; readOnly: boolean }) {
   const query = useSchemas(target, db, true);
   return (
     <Level query={query} data={query.data}>
@@ -233,14 +335,34 @@ function Schemas({ target, db }: { target: string; db: string }) {
               id={nodeId([target, "db", db, "schema", schema.name])}
               label={schema.name}
               expandable
+              menu={readOnly ? undefined : schemaMenu(target, db, schema.name)}
             >
-              <Objects target={target} db={db} schema={schema.name} />
+              <Objects target={target} db={db} schema={schema.name} readOnly={readOnly} />
             </TreeNode>
           ))
         )
       }
     </Level>
   );
+}
+
+function schemaMenu(target: string, db: string, schema: string) {
+  const flow = (action: SchemaAction) => (close: () => void) => (
+    <SchemaOpFlow target={target} db={db} schema={schema} action={action} onClose={close} />
+  );
+  return {
+    subject: schema,
+    items: [
+      {
+        label: "New table",
+        render: (close: () => void) => (
+          <GoTo href={newTableHref(target, db, schema)} onDone={close} />
+        ),
+      },
+      { label: "Rename…", render: flow("rename") },
+      { label: "Drop schema…", danger: true, render: flow("drop") },
+    ],
+  };
 }
 
 const OBJECT_KINDS = [
@@ -250,7 +372,38 @@ const OBJECT_KINDS = [
   { key: "functions", label: "Functions" },
 ] as const;
 
-function Objects({ target, db, schema }: { target: string; db: string; schema: string | null }) {
+function tableMenu(target: string, db: string, schema: string | null, table: string) {
+  const ref = { schema, table };
+  const flow = (action: TableAction) => (close: () => void) => (
+    <TableOpFlow target={target} db={db} tableRef={ref} action={action} onClose={close} />
+  );
+  return {
+    subject: table,
+    items: [
+      {
+        label: "New table",
+        render: (close: () => void) => (
+          <GoTo href={newTableHref(target, db, schema)} onDone={close} />
+        ),
+      },
+      { label: "Rename…", render: flow("rename") },
+      { label: "Truncate…", danger: true, render: flow("truncate") },
+      { label: "Drop…", danger: true, render: flow("drop") },
+    ],
+  };
+}
+
+function Objects({
+  target,
+  db,
+  schema,
+  readOnly,
+}: {
+  target: string;
+  db: string;
+  schema: string | null;
+  readOnly: boolean;
+}) {
   const query = useObjects(target, db, schema, true);
   const base = [target, "db", db, ...(schema === null ? [] : ["schema", schema])];
   return (
@@ -277,6 +430,11 @@ function Objects({ target, db, schema }: { target: string; db: string; schema: s
                     : undefined
                 }
                 expandable={false}
+                menu={
+                  kind.key === "tables" && !readOnly
+                    ? tableMenu(target, db, schema, name)
+                    : undefined
+                }
               />
             ))}
           </TreeNode>

@@ -1,15 +1,26 @@
-import { type EditValue, type Filter, getEngine, type RowsQuery, type Sort } from "@dpilot/shared";
+import {
+  dialectOf,
+  type EditValue,
+  type Filter,
+  getEngine,
+  type RowsQuery,
+  type Sort,
+} from "@dpilot/shared";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { ApiError } from "../../api/client.ts";
 import { useRowCount, useRows, useTableMeta, useUpdateRow } from "../../api/data.ts";
+import { useSchemaOptions } from "../../api/schema.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { inputClass } from "../../ui/form.tsx";
 import { databaseHref, parseTableTab } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import { DdlTab } from "../schema/DdlTab.tsx";
+import { DraftBar } from "../schema/DraftBar.tsx";
 import { StructureTab } from "../schema/StructureTab.tsx";
+import { TableActions } from "../schema/TableActions.tsx";
 import { PANEL_ID, TableTabs, tabId } from "../schema/TableTabs.tsx";
+import { useTableDesigner } from "../schema/use-table-designer.ts";
 import { AggregateBar } from "./AggregateBar.tsx";
 import { BlobCell } from "./BlobCell.tsx";
 import { ValuePanel } from "./CellView.tsx";
@@ -57,6 +68,9 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
   const requestedTab = parseTableTab(useSearch());
   const showTabs = meta.data?.kind === "table";
   const tab = showTabs ? requestedTab : "data";
+  const dialect = summary === undefined ? null : dialectOf(summary.engine);
+  const designer = useTableDesigner(target, db, ref, showTabs);
+  const features = useSchemaOptions(target, db, showTabs).data?.features ?? null;
   const [sort, setSort] = useState<Sort[]>([]);
   const [filters, setFilters] = useState<Filter[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -225,6 +239,8 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
         </p>
       )}
 
+      {showTabs && <TableActions target={target} db={db} tableRef={ref} />}
+      {showTabs && <DraftBar designer={designer} target={target} db={db} features={features} />}
       {showTabs && <TableTabs target={target} db={db} schema={schema} table={table} active={tab} />}
       <div
         {...(showTabs
@@ -232,8 +248,8 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
           : undefined)}
         className="flex flex-col gap-5"
       >
-        {showTabs && tab === "structure" ? (
-          <StructureTab target={target} db={db} tableRef={ref} />
+        {showTabs && tab === "structure" && dialect !== null ? (
+          <StructureTab designer={designer} target={target} db={db} dialect={dialect} />
         ) : showTabs && tab === "ddl" ? (
           <DdlTab target={target} db={db} tableRef={ref} />
         ) : meta.data === undefined ? (

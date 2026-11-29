@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { Link, useLocation } from "wouter";
+import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { nextFocus, TREE_KEYS, type TreeKey, type VisibleNode } from "./tree-model.ts";
 
 interface TreeState {
@@ -74,7 +75,9 @@ export function Tree({ label, children }: { label: string; children: ReactNode }
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!TREE_KEYS.has(event.key) || root.current === null) return;
     const item = (event.target as HTMLElement).closest<HTMLElement>(ITEM);
-    const current = item?.dataset.nodeId;
+    // Keys typed in a dialog or menu opened from a row belong to that control, not the tree.
+    if (item === null || event.target !== item) return;
+    const current = item.dataset.nodeId;
     if (current === undefined) return;
     event.preventDefault();
     const { nodes, elements } = visibleNodes(root.current);
@@ -105,17 +108,38 @@ export interface TreeNodeProps {
   children?: ReactNode;
   /** The first node of a tree takes the tab stop until another is focused. */
   first?: boolean;
+  /** What the row's actions menu acts on, and its items; none means no menu. */
+  menu?: { subject: string; items: readonly RowMenuItem[] };
 }
 
-export function TreeNode({ id, label, href, expandable, hint, children, first }: TreeNodeProps) {
+export function TreeNode({
+  id,
+  label,
+  href,
+  expandable,
+  hint,
+  children,
+  first,
+  menu,
+}: TreeNodeProps) {
   const tree = useTree();
   const parent = useContext(ParentContext);
   const [, navigate] = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
   const expanded = expandable && tree.isExpanded(id);
   const tabbable = tree.focused === null ? first === true : tree.focused === id;
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "Enter" || event.target !== event.currentTarget) return;
+    if (event.target !== event.currentTarget) return;
+    if (
+      menu !== undefined &&
+      (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+    ) {
+      event.preventDefault();
+      setMenuOpen(true);
+      return;
+    }
+    if (event.key !== "Enter") return;
     event.preventDefault();
     if (href !== undefined) navigate(href);
     else if (expandable) tree.toggle(id);
@@ -177,6 +201,16 @@ export function TreeNode({ id, label, href, expandable, hint, children, first }:
           <span className={labelClass}>{label}</span>
         )}
         {hint !== undefined && <span className="ml-auto shrink-0 text-xs text-slate">{hint}</span>}
+        {menu !== undefined && (
+          <span className={hint === undefined ? "ml-auto" : ""}>
+            <RowMenu
+              subject={menu.subject}
+              items={menu.items}
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+            />
+          </span>
+        )}
       </div>
       {expanded && (
         <ParentContext.Provider value={{ id, depth: parent.depth + 1 }}>

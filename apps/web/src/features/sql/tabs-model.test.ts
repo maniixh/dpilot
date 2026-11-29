@@ -5,6 +5,7 @@ import {
   createTab,
   loadTabs,
   MAX_TABS,
+  openSqlTab,
   renameTab,
   saveTabs,
   type Tab,
@@ -32,6 +33,25 @@ function tabs(count: number): Tab[] {
 }
 
 describe("tabs", () => {
+  test("openSqlTab puts the SQL in a new first tab and keeps the others", () => {
+    const storage = memoryStorage();
+    saveTabs(storage, "c.1", tabs(2));
+    expect(openSqlTab(storage, "c.1", "shop", "ALTER TABLE t DROP c;")).toBe(true);
+    const saved = loadTabs(storage, "c.1", null);
+    expect(saved).toHaveLength(3);
+    expect(saved[0]).toMatchObject({ sql: "ALTER TABLE t DROP c;", database: "shop" });
+    expect(saved[0]?.title).toBe("Query 3");
+  });
+
+  test("openSqlTab starts a list when nothing is stored and refuses when full", () => {
+    const empty = memoryStorage();
+    expect(openSqlTab(empty, "c.1", null, "SELECT 1;")).toBe(true);
+    expect(loadTabs(empty, "c.1", null)).toHaveLength(1);
+    const full = memoryStorage();
+    saveTabs(full, "c.1", tabs(MAX_TABS));
+    expect(openSqlTab(full, "c.1", null, "SELECT 1;")).toBe(false);
+  });
+
   test("createTab picks the next unused title", () => {
     const [first, second] = tabs(2);
     expect(first?.title).toBe("Query 1");

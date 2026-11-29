@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   databaseHref,
   editorHref,
+  newTableHref,
   parseExplorerPath,
   parseTableTab,
   tableHref,
@@ -9,6 +10,22 @@ import {
 } from "./paths.ts";
 
 describe("explorer paths", () => {
+  test("newTableHref round-trips with and without a schema", () => {
+    expect(parseExplorerPath(newTableHref("s.app", "my db", null))).toEqual({
+      kind: "new-table",
+      target: "s.app",
+      db: "my db",
+      schema: null,
+    });
+    expect(parseExplorerPath(newTableHref("s.app", "shop", "a/b"))).toEqual({
+      kind: "new-table",
+      target: "s.app",
+      db: "shop",
+      schema: "a/b",
+    });
+    expect(parseExplorerPath("/c/s.app/db/shop/table/new-table")).toMatchObject({ kind: "table" });
+  });
+
   test("a target path gives the target", () => {
     expect(parseExplorerPath("/c/s.app")).toEqual({ kind: "target", target: "s.app" });
   });

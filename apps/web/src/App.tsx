@@ -14,6 +14,7 @@ import { Sidebar } from "./features/explorer/Sidebar.tsx";
 import { HomeScreen } from "./features/instances/HomeScreen.tsx";
 import { InstanceScreen } from "./features/instances/InstanceScreen.tsx";
 import { NewInstanceScreen } from "./features/instances/NewInstanceScreen.tsx";
+import { CreateTableScreen } from "./features/schema/CreateTableScreen.tsx";
 import { StatusScreen } from "./features/status/StatusScreen.tsx";
 import { shellView } from "./features/status/shell.ts";
 import { type SessionState, useSession } from "./session/use-session.ts";
@@ -43,7 +44,8 @@ export function App() {
   // Subscribe to navigation, but parse the raw pathname so encoded names stay intact.
   useLocation();
   const route = parseExplorerPath(window.location.pathname);
-  const fullWidth = appView && (route?.kind === "table" || route?.kind === "editor");
+  const fullWidth =
+    appView && (route?.kind === "table" || route?.kind === "editor" || route?.kind === "new-table");
   const width = fullWidth ? "max-w-none" : appView ? "max-w-7xl" : "max-w-5xl";
 
   return (
@@ -127,6 +129,15 @@ function ExplorerScreen() {
           db={path.db}
           schema={path.schema}
           table={path.table}
+        />
+      );
+    case "new-table":
+      return (
+        <CreateTableScreen
+          key={JSON.stringify([path.target, path.db, path.schema])}
+          target={path.target}
+          db={path.db}
+          schema={path.schema}
         />
       );
     case "editor":

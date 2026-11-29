@@ -4,6 +4,10 @@ import { type ReactNode, useId } from "react";
 export const inputClass =
   "w-full rounded-md border border-rule bg-white px-3 py-2 text-ink aria-invalid:border-down disabled:opacity-60";
 
+/** The input for a cell in an editable grid: tighter than a form field, monospaced. */
+export const cellInputClass =
+  "w-full min-w-0 rounded-sm border border-rule bg-white px-2 py-1 font-mono text-sm text-ink aria-invalid:border-down disabled:opacity-60";
+
 const choiceClass =
   "flex cursor-pointer flex-col gap-1 rounded-md border border-rule bg-white/40 p-4 has-checked:border-ink has-checked:bg-white has-focus-visible:outline-3 has-focus-visible:outline-flag";
 

@@ -2,12 +2,20 @@ import { describe, expect, test } from "bun:test";
 import type { ColumnDesign, SchemaFeatures, TableDesign } from "@dpilot/shared";
 import {
   addColumn,
+  blankDraft,
   changeCount,
+  columnLock,
+  columnStatus,
   draftFromDesign,
+  dropSummary,
   isDirty,
   moveColumn,
   newDraftColumn,
   removeColumn,
+  renameColumn,
+  setDefaultKind,
+  setPrimaryKey,
+  togglePrimaryKey,
   updateColumn,
   validateDraft,
 } from "./draft-model.ts";
@@ -120,5 +128,118 @@ describe("draft-model", () => {
     const down = moveColumn(draft, 0, 1);
     expect(down.columns.map((c) => c.name)).toEqual(["total", "id", "note"]);
     expect(down.columns[1]?.after).toBe("total");
+  });
+
+  test("setPrimaryKey replaces the key and keeps its name; empty clears it", () => {
+    const named = { ...design, primaryKey: { name: "pk_orders", columns: ["id"] } };
+    const draft = draftFromDesign(named);
+    expect(setPrimaryKey(draft, ["id", "total"]).primaryKey).toEqual({
+      name: "pk_orders",
+      columns: ["id", "total"],
+    });
+    expect(setPrimaryKey(draft, []).primaryKey).toBeNull();
+    expect(setPrimaryKey(blankDraft("mysql", null), ["id"]).primaryKey).toEqual({
+      name: null,
+      columns: ["id"],
+    });
+  });
+
+  test("togglePrimaryKey adds a NOT NULL column and removes it again", () => {
+    const draft = updateColumn(draftFromDesign({ ...design, primaryKey: null }), 1, {
+      nullable: true,
+    });
+    const added = togglePrimaryKey(draft, "total");
+    expect(added.primaryKey?.columns).toEqual(["total"]);
+    expect(added.columns[1]?.nullable).toBe(false);
+    expect(togglePrimaryKey(added, "total").primaryKey).toBeNull();
+  });
+
+  test("renameColumn follows the column through keys, indexes and foreign keys", () => {
+    const withFk: TableDesign = {
+      ...design,
+      foreignKeys: [
+        {
+          name: "fk",
+          columns: ["total"],
+          refSchema: null,
+          refTable: "x",
+          refColumns: ["id"],
+          onDelete: "no_action",
+          onUpdate: "no_action",
+          editable: true,
+          reason: null,
+        },
+      ],
+    };
+    const draft = renameColumn(setPrimaryKey(draftFromDesign(withFk), ["total"]), 1, "amount");
+    expect(draft.columns[1]).toMatchObject({ name: "amount", originalName: "total" });
+    expect(draft.primaryKey?.columns).toEqual(["amount"]);
+    expect(draft.indexes[0]?.parts).toEqual([{ column: "amount", direction: "asc", length: null }]);
+    expect(draft.foreignKeys[0]?.columns).toEqual(["amount"]);
+  });
+
+  test("removeColumn drops the column from the primary key", () => {
+    expect(removeColumn(draftFromDesign(design), 0).primaryKey).toBeNull();
+  });
+
+  test("validateDraft flags keys that name a column that is gone", () => {
+    const draft = removeColumn(draftFromDesign(design), 1);
+    expect(validateDraft(draft, features)).toContain(
+      'Index "by_total" uses the missing column "total".',
+    );
+  });
+
+  test("columnLock gives the reason for a locked column and nothing for new ones", () => {
+    const locked: TableDesign = {
+      ...design,
+      columns: [{ ...column("geo", "point"), editable: false, reason: "Spatial type" }],
+    };
+    const [first] = draftFromDesign(locked).columns;
+    expect(first && columnLock(locked, first)).toBe("Spatial type");
+    expect(columnLock(locked, newDraftColumn("x"))).toBeNull();
+  });
+
+  test("dropSummary counts what a draft removes", () => {
+    const draft = removeColumn(removeColumn(draftFromDesign(design), 2), 1);
+    expect(dropSummary(design, { ...draft, indexes: [], checks: [] })).toEqual([
+      "2 columns",
+      "1 index",
+      "1 check",
+    ]);
+    expect(dropSummary(design, draftFromDesign(design))).toEqual([]);
+  });
+
+  test("setDefaultKind keeps the text between value and expression", () => {
+    expect(setDefaultKind({ kind: "literal", text: "5" }, "expression")).toEqual({
+      kind: "expression",
+      sql: "5",
+    });
+    expect(setDefaultKind({ kind: "expression", sql: "now()" }, "none")).toEqual({ kind: "none" });
+    expect(setDefaultKind({ kind: "none" }, "literal")).toEqual({ kind: "literal", text: "" });
+  });
+
+  test("columnStatus tells new, changed and untouched columns apart", () => {
+    let draft = updateColumn(draftFromDesign(design), 1, { type: "bigint" });
+    draft = addColumn(draft, newDraftColumn("extra"));
+    const [id, total, , extra] = draft.columns;
+    expect(id && columnStatus(design, id)).toBe("unchanged");
+    expect(total && columnStatus(design, total)).toBe("changed");
+    expect(extra && columnStatus(design, extra)).toBe("new");
+  });
+
+  test("validateDraft asks for a check expression", () => {
+    const draft = draftFromDesign(design);
+    const empty = { ...draft, checks: [{ name: "c", expression: " ", originalName: null }] };
+    expect(validateDraft(empty, features)).toContain("Every check needs an expression.");
+  });
+
+  test("blankDraft starts a table with an auto-numbered key", () => {
+    const mysql = blankDraft("mysql", null);
+    expect(mysql.originalRef).toBeNull();
+    expect(mysql.columns[0]).toMatchObject({ name: "id", autoIncrement: "auto_increment" });
+    expect(mysql.primaryKey?.columns).toEqual(["id"]);
+    const pg = blankDraft("postgres", "public");
+    expect(pg.ref.schema).toBe("public");
+    expect(pg.columns[0]).toMatchObject({ autoIncrement: "identity_by_default", nullable: false });
   });
 });

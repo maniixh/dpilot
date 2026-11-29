@@ -26,7 +26,12 @@ export function describeIndexPart(part: IndexPart): string {
 export const describeAction = (action: string): string => action.replaceAll("_", " ");
 
 /** The less common column attributes, as short labels for one table cell. */
-export function describeExtras(column: ColumnDesign): string[] {
+export function describeExtras(
+  column: Pick<
+    ColumnDesign,
+    "autoIncrement" | "generated" | "onUpdate" | "collation" | "invisible"
+  >,
+): string[] {
   const extras: string[] = [];
   if (column.autoIncrement !== "none") extras.push(column.autoIncrement.replaceAll("_", " "));
   if (column.generated !== null) {

@@ -31,15 +31,22 @@ export function editorHref(target: string, db: string | null): string {
   return `${db === null ? targetHref(target) : databaseHref(target, db)}/query`;
 }
 
+export function newTableHref(target: string, db: string, schema: string | null): string {
+  const scope = schema === null ? "" : `/schema/${encodeURIComponent(schema)}`;
+  return `${databaseHref(target, db)}${scope}/new-table`;
+}
+
 export type ExplorerPath =
   | { kind: "target"; target: string }
   | { kind: "database"; target: string; db: string }
   | { kind: "table"; target: string; db: string; schema: string | null; table: string }
+  | { kind: "new-table"; target: string; db: string; schema: string | null }
   | { kind: "editor"; target: string; db: string | null };
 
 const TARGET_PATH = /^\/c\/([^/]+)\/?$/;
 const DATABASE_PATH = /^\/c\/([^/]+)\/db\/([^/]+)\/?$/;
 const TABLE_PATH = /^\/c\/([^/]+)\/db\/([^/]+)(?:\/schema\/([^/]+))?\/table\/([^/]+)\/?$/;
+const NEW_TABLE_PATH = /^\/c\/([^/]+)\/db\/([^/]+)(?:\/schema\/([^/]+))?\/new-table\/?$/;
 const EDITOR_PATH = /^\/c\/([^/]+)(?:\/db\/([^/]+))?\/query\/?$/;
 
 /** Decodes the captured segments; undefined groups stay null, a broken escape gives undefined. */
@@ -70,6 +77,13 @@ export function parseExplorerPath(rawPath: string): ExplorerPath | null {
     const [target, db, schema, name] = groups ?? [];
     if (target == null || db == null || name == null) return null;
     return { kind: "table", target, db, schema: schema ?? null, table: name };
+  }
+  const newTable = NEW_TABLE_PATH.exec(rawPath);
+  if (newTable !== null) {
+    const [target, db, schema] = decodeGroups(newTable) ?? [];
+    return target == null || db == null
+      ? null
+      : { kind: "new-table", target, db, schema: schema ?? null };
   }
   const editor = EDITOR_PATH.exec(rawPath);
   if (editor !== null) {

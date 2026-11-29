@@ -80,6 +80,21 @@ export function loadTabs(
   return stored.length > 0 ? stored : [createTab(fallbackDatabase, [])];
 }
 
+/**
+ * Puts `sql` in a new tab at the front, which is the one the editor opens on.
+ * False when the tabs are full or the browser refused the write.
+ */
+export function openSqlTab(
+  storage: TabStorage,
+  target: string,
+  database: string | null,
+  sql: string,
+): boolean {
+  const stored = parseTabs(storage.getItem(storageKey(target)));
+  if (stored.length >= MAX_TABS) return false;
+  return saveTabs(storage, target, [createTab(database, stored, sql), ...stored]);
+}
+
 /** False when the browser refused the write (private mode, full quota). */
 export function saveTabs(storage: TabStorage, target: string, tabs: readonly Tab[]): boolean {
   try {

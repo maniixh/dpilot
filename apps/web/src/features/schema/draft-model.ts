@@ -1,6 +1,8 @@
 import type {
   CheckDesign,
   ColumnDesign,
+  DefaultValue,
+  Dialect,
   DraftCheck,
   DraftColumn,
   DraftForeignKey,
@@ -159,6 +161,9 @@ export function validateDraft(draft: TableDraft, features: SchemaFeatures): stri
   if (draft.checks.length > 0 && !features.checks) {
     problems.push("This server version doesn't support check constraints.");
   }
+  if (draft.checks.some((c) => c.expression.trim() === "")) {
+    problems.push("Every check needs an expression.");
+  }
   if (!features.virtualGenerated && draft.columns.some((c) => c.generated?.kind === "virtual")) {
     problems.push("This server version doesn't support virtual generated columns.");
   }
@@ -171,6 +176,23 @@ export function validateDraft(draft: TableDraft, features: SchemaFeatures): stri
   if (!features.columnPosition && draft.columns.some((c) => c.after !== null)) {
     problems.push("This server version can't change column order.");
   }
+  problems.push(...missingColumnProblems(draft));
+  return problems;
+}
+
+function missingColumnProblems(draft: TableDraft): string[] {
+  const known = new Set(draft.columns.map((column) => column.name));
+  const problems: string[] = [];
+  const check = (label: string, used: readonly string[]) => {
+    for (const name of used.filter((column) => !known.has(column))) {
+      problems.push(`${label} uses the missing column "${name}".`);
+    }
+  };
+  for (const index of draft.indexes) {
+    const columns = index.parts.flatMap((part) => ("column" in part ? [part.column] : []));
+    check(`Index "${index.name}"`, columns);
+  }
+  for (const fk of draft.foreignKeys) check(`Foreign key "${fk.name}"`, fk.columns);
   return problems;
 }
 
@@ -206,10 +228,152 @@ export const updateColumn = (
   index: number,
   patch: Partial<DraftColumn>,
 ): TableDraft => ({ ...draft, columns: patchAt(draft.columns, index, patch) });
-export const removeColumn = (draft: TableDraft, index: number): TableDraft => ({
-  ...draft,
-  columns: removeAt(draft.columns, index),
-});
+export function removeColumn(draft: TableDraft, index: number): TableDraft {
+  const removed = draft.columns[index];
+  const next = { ...draft, columns: removeAt(draft.columns, index) };
+  return removed === undefined ? draft : withoutKeyColumn(next, removed.name);
+}
+
+function withoutKeyColumn(draft: TableDraft, name: string): TableDraft {
+  if (draft.primaryKey === null) return draft;
+  return setPrimaryKey(
+    draft,
+    draft.primaryKey.columns.filter((column) => column !== name),
+  );
+}
+
+/** Renames a column and every key, index, foreign key and position that points at it. */
+export function renameColumn(draft: TableDraft, index: number, to: string): TableDraft {
+  const from = draft.columns[index]?.name;
+  if (from === undefined || from === to) return draft;
+  const swap = (name: string) => (name === from ? to : name);
+  return {
+    ...draft,
+    columns: draft.columns.map((column, i) =>
+      i === index
+        ? { ...column, name: to }
+        : column.after === from
+          ? { ...column, after: to }
+          : column,
+    ),
+    primaryKey:
+      draft.primaryKey === null
+        ? null
+        : { ...draft.primaryKey, columns: draft.primaryKey.columns.map(swap) },
+    indexes: draft.indexes.map((item) => ({
+      ...item,
+      parts: item.parts.map((part) =>
+        "column" in part ? { ...part, column: swap(part.column) } : part,
+      ),
+    })),
+    foreignKeys: draft.foreignKeys.map((fk) => ({ ...fk, columns: fk.columns.map(swap) })),
+  };
+}
+
+/** An empty list clears the key; the key keeps its name when its columns change. */
+export function setPrimaryKey(draft: TableDraft, columns: readonly string[]): TableDraft {
+  if (columns.length === 0) return { ...draft, primaryKey: null };
+  return {
+    ...draft,
+    primaryKey: { name: draft.primaryKey?.name ?? null, columns: [...columns] },
+  };
+}
+
+/** Adds the column to the key as NOT NULL, or removes it from the key. */
+export function togglePrimaryKey(draft: TableDraft, name: string): TableDraft {
+  const current = draft.primaryKey?.columns ?? [];
+  if (current.includes(name)) {
+    return setPrimaryKey(
+      draft,
+      current.filter((column) => column !== name),
+    );
+  }
+  const columns = draft.columns.map((column) =>
+    column.name === name ? { ...column, nullable: false } : column,
+  );
+  return setPrimaryKey({ ...draft, columns }, [...current, name]);
+}
+
+export type DefaultKind = DefaultValue["kind"];
+
+export function setDefaultKind(value: DefaultValue, kind: DefaultKind): DefaultValue {
+  const text = value.kind === "literal" ? value.text : value.kind === "expression" ? value.sql : "";
+  switch (kind) {
+    case "none":
+      return { kind: "none" };
+    case "null":
+      return { kind: "null" };
+    case "literal":
+      return { kind: "literal", text };
+    case "expression":
+      return { kind: "expression", sql: text };
+  }
+}
+
+/** Why an existing column can't be edited, or null when it can (new columns always can). */
+export function columnLock(design: TableDesign, column: DraftColumn): string | null {
+  if (column.originalName === null) return null;
+  const original = design.columns.find((candidate) => candidate.name === column.originalName);
+  if (original === undefined || original.editable) return null;
+  return original.reason ?? "This column can't be edited.";
+}
+
+export type ColumnStatus = "new" | "changed" | "unchanged";
+
+export function columnStatus(design: TableDesign | null, column: DraftColumn): ColumnStatus {
+  const original =
+    design === null || column.originalName === null
+      ? undefined
+      : design.columns.find((candidate) => candidate.name === column.originalName);
+  if (original === undefined) return "new";
+  return same(column, columnOf(original)) ? "unchanged" : "changed";
+}
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+function removedCount(
+  originals: readonly { name: string }[],
+  drafts: readonly { originalName: string | null }[],
+): number {
+  const kept = new Set(drafts.map((draft) => draft.originalName));
+  return originals.filter((original) => !kept.has(original.name)).length;
+}
+
+/** What the draft drops, e.g. ["2 columns", "1 index"], for naming what an apply loses. */
+export function dropSummary(design: TableDesign, draft: TableDraft): string[] {
+  const counts: [number, string][] = [
+    [removedCount(design.columns, draft.columns), "column"],
+    [removedCount(design.indexes, draft.indexes), "index"],
+    [removedCount(design.foreignKeys, draft.foreignKeys), "foreign key"],
+    [removedCount(design.checks, draft.checks), "check"],
+  ];
+  return counts.filter(([count]) => count > 0).map(([count, noun]) => plural(count, noun));
+}
+
+/** A new table starts with an auto-numbered `id` key, which is what most tables want. */
+export function blankDraft(dialect: Dialect, schema: string | null): TableDraft {
+  const id: DraftColumn = {
+    ...newDraftColumn("id"),
+    type: "bigint",
+    nullable: false,
+    autoIncrement: dialect === "mysql" ? "auto_increment" : "identity_by_default",
+  };
+  return {
+    ref: { schema, table: "" },
+    originalRef: null,
+    comment: "",
+    options: {
+      engine: dialect === "mysql" ? "InnoDB" : null,
+      collation: null,
+      autoIncrement: null,
+    },
+    columns: [id],
+    primaryKey: { name: null, columns: ["id"] },
+    indexes: [],
+    checks: [],
+    foreignKeys: [],
+  };
+}
 
 /** Moves a column and records where it landed, so the server can place it. */
 export function moveColumn(draft: TableDraft, from: number, to: number): TableDraft {

@@ -87,10 +87,11 @@ export const schemaKeys = {
   options: (target: string, db: string) => [...dataKeys.db(target, db), "schema-options"] as const,
 };
 
-export function useDesign(target: string, db: string, ref: TableRef) {
+export function useDesign(target: string, db: string, ref: TableRef, enabled = true) {
   return useQuery({
     queryKey: schemaKeys.design(target, db, ref),
     queryFn: () => schemaRequests.design(target, db, ref),
+    enabled,
     retry: retryUnlessClientError,
   });
 }

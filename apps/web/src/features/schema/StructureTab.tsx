@@ -1,18 +1,17 @@
-import type { TableRef } from "@dpilot/shared";
+import type { Dialect } from "@dpilot/shared";
 import type { ReactNode } from "react";
-import { useDesign } from "../../api/schema.ts";
-import { Fact, Facts } from "../../ui/Facts.tsx";
+import { useSchemaOptions } from "../../api/schema.ts";
 import { ErrorLine } from "../explorer/ServerOverview.tsx";
-import { describeAction, describeDefault, describeExtras, describeIndexPart } from "./present.ts";
+import { DraftEditor } from "./DraftEditor.tsx";
+import { describeAction, describeIndexPart } from "./present.ts";
+import type { TableDesigner } from "./use-table-designer.ts";
 
 interface StructureTabProps {
+  designer: TableDesigner;
   target: string;
   db: string;
-  tableRef: TableRef;
+  dialect: Dialect;
 }
-
-const headerClass = "py-2 pr-4 font-medium";
-const cellClass = "py-2 pr-4 align-top font-mono [overflow-wrap:anywhere]";
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
@@ -25,101 +24,35 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
-export function StructureTab({ target, db, tableRef }: StructureTabProps) {
-  const design = useDesign(target, db, tableRef);
+export function StructureTab({ designer, target, db, dialect }: StructureTabProps) {
+  const options = useSchemaOptions(target, db);
+  const { base, draft, query } = designer;
 
-  if (design.data === undefined) {
-    return design.isPending ? (
+  if (base === null || draft === null) {
+    return query.isPending ? (
       <p className="text-slate">Loading structure…</p>
     ) : (
-      <ErrorLine error={design.error} onRetry={() => void design.refetch()} />
+      <ErrorLine error={query.error} onRetry={() => void query.refetch()} />
     );
   }
-  const {
-    columns,
-    primaryKey,
-    checks,
-    options,
-    comment,
-    indexes,
-    foreignKeys,
-    incomingForeignKeys,
-    triggers,
-  } = design.data;
-  const keyColumns = new Set(primaryKey?.columns ?? []);
+  if (options.data === undefined) {
+    return options.isPending ? (
+      <p className="text-slate">Loading structure…</p>
+    ) : (
+      <ErrorLine error={options.error} onRetry={() => void options.refetch()} />
+    );
+  }
+  const { indexes, foreignKeys, incomingForeignKeys, triggers } = base;
 
   return (
     <div className="flex flex-col gap-8">
-      <Facts title="Table">
-        {options.engine !== null && (
-          <Fact term="Engine" mono>
-            {options.engine}
-          </Fact>
-        )}
-        {options.collation !== null && (
-          <Fact term="Collation" mono>
-            {options.collation}
-          </Fact>
-        )}
-        <Fact term="Comment">{comment === "" ? "—" : comment}</Fact>
-      </Facts>
-
-      <section aria-labelledby="structure-columns" className="flex flex-col gap-3">
-        <h2 id="structure-columns" className="border-b border-rule pb-2 text-lg font-semibold">
-          Columns
-        </h2>
-        {columns.length === 0 ? (
-          <p className="border border-dashed border-rule p-6 text-slate">
-            This table has no columns.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-rule text-slate">
-                  <th scope="col" className={headerClass}>
-                    Name
-                  </th>
-                  <th scope="col" className={headerClass}>
-                    Type
-                  </th>
-                  <th scope="col" className={headerClass}>
-                    Null
-                  </th>
-                  <th scope="col" className={headerClass}>
-                    Default
-                  </th>
-                  <th scope="col" className={headerClass}>
-                    Extra
-                  </th>
-                  <th scope="col" className={headerClass}>
-                    Comment
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-rule">
-                {columns.map((column) => (
-                  <tr key={column.name}>
-                    <th scope="row" className={`${cellClass} text-left font-semibold`}>
-                      {column.name}
-                      {keyColumns.has(column.name) && (
-                        <span className="ml-2 rounded-sm border border-ink/30 px-1 font-sans text-xs font-medium">
-                          PK
-                        </span>
-                      )}
-                    </th>
-                    <td className={cellClass}>{column.type}</td>
-                    <td className={cellClass}>{column.nullable ? "yes" : "no"}</td>
-                    <td className={cellClass}>{describeDefault(column.default)}</td>
-                    <td className={cellClass}>{describeExtras(column).join(", ") || "—"}</td>
-                    <td className="py-2 align-top text-slate">{column.comment || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <DraftEditor
+        draft={draft}
+        base={base}
+        dialect={dialect}
+        options={options.data}
+        onEdit={designer.edit}
+      />
 
       {indexes.length > 0 && (
         <Section id="structure-indexes" title="Indexes">
@@ -164,18 +97,6 @@ export function StructureTab({ target, db, tableRef }: StructureTabProps) {
             <li key={trigger.name} className="font-mono text-sm">
               <span className="font-semibold">{trigger.name}</span>
               {` ${trigger.timing} ${trigger.events.join(" or ")}`}
-            </li>
-          ))}
-        </Section>
-      )}
-
-      {checks.length > 0 && (
-        <Section id="structure-checks" title="Checks">
-          {checks.map((check) => (
-            <li key={check.name} className="font-mono text-sm">
-              <span className="font-semibold">{check.name}</span>
-              {": "}
-              {check.expression}
             </li>
           ))}
         </Section>
