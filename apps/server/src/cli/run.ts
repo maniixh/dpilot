@@ -12,6 +12,7 @@ import { createExplorer } from "../explorer/service.ts";
 import { createInstanceService } from "../instances/service.ts";
 import { bunSessionFactory } from "../query/bun-session.ts";
 import { createQueryService } from "../query/service.ts";
+import { createSchemaService } from "../schema/service.ts";
 import { type AssetSource, staticHandler } from "../static/assets.ts";
 import { openStore } from "../store/database.ts";
 import { createHistoryStore } from "../store/history.ts";
@@ -129,6 +130,7 @@ function run(options: RunCliOptions): number | null {
     connections,
     explorer,
     query,
+    schema: createSchemaService(explorer),
     history,
     savedQueries,
     staticFiles: args.dev ? null : staticHandler(options.assets),

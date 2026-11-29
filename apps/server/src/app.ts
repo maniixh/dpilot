@@ -1,4 +1,4 @@
-import type { DataErrorCode, TargetErrorCode } from "@dpilot/shared";
+import type { DataErrorCode, SchemaErrorCode, TargetErrorCode } from "@dpilot/shared";
 import { type Context, type Handler, Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { localRequestGuard } from "./auth/local-request.ts";
@@ -24,6 +24,9 @@ import { healthRoutes } from "./routes/health.ts";
 import { historyRoutes, savedQueryRoutes } from "./routes/history.ts";
 import { instanceRoutes } from "./routes/instances.ts";
 import { queryRoutes } from "./routes/query.ts";
+import { schemaRoutes } from "./routes/schema.ts";
+import type { SchemaService } from "./schema/service.ts";
+import { SchemaError } from "./schema/types.ts";
 import {
   type HistoryStore,
   SavedQueryError,
@@ -42,6 +45,7 @@ export interface AppDeps {
   connections: ConnectionService;
   explorer: Explorer;
   query: QueryService;
+  schema: SchemaService;
   history: HistoryStore;
   savedQueries: SavedQueryStore;
   /** Serves the web UI; null in dev mode where Vite serves it. */
@@ -60,6 +64,7 @@ export function createApp(deps: AppDeps) {
     .get("/targets", async (c) => c.json(await deps.explorer.targets()))
     .route("/c", explorerRoutes(deps.explorer))
     .route("/c", dataRoutes(deps.explorer))
+    .route("/c", schemaRoutes(deps.schema))
     .route("/c", queryRoutes(deps.query))
     .route("/history", historyRoutes(deps.history))
     .route("/saved-queries", savedQueryRoutes(deps.savedQueries))
@@ -111,6 +116,24 @@ const DATA_STATUS = {
   run_not_found: 404,
 } as const satisfies Record<DataErrorCode, ContentfulStatusCode>;
 
+const SCHEMA_STATUS = {
+  invalid_request: 400,
+  read_only: 403,
+  not_found: 404,
+  stale_design: 409,
+  confirmation_required: 409,
+  unsupported: 409,
+  ddl_failed: 422,
+} as const satisfies Record<SchemaErrorCode, ContentfulStatusCode>;
+
+function schemaErrorBody(error: SchemaError) {
+  if (error.failure !== null) return error.failure;
+  const body = { error: error.code, message: error.message };
+  if (error.statements !== null) return { ...body, statements: error.statements };
+  if (error.reason !== null) return { ...body, reason: error.reason };
+  return body;
+}
+
 /** Known failures carry a user-facing message; anything else stays a generic 500. */
 function errorResponse(error: Error, c: Context) {
   if (error instanceof InstanceError) {
@@ -131,6 +154,9 @@ function errorResponse(error: Error, c: Context) {
       error.statements === null ? body : { ...body, statements: error.statements },
       DATA_STATUS[error.code],
     );
+  }
+  if (error instanceof SchemaError) {
+    return c.json(schemaErrorBody(error), SCHEMA_STATUS[error.code]);
   }
   if (error instanceof SavedQueryError) {
     return c.json({ error: error.code, message: error.message }, SAVED_QUERY_STATUS[error.code]);
