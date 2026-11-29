@@ -18,8 +18,9 @@ export class SchemaError extends Error {
     /** Set on `ddl_failed`: what ran and what did not. */
     readonly failure: DdlFailure | null = null,
     readonly reason: string | null = null,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
   }
 }
 

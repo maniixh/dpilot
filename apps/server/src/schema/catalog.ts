@@ -53,7 +53,9 @@ function ddlFailed(
   applied: string[],
 ): Error {
   const target = classifyError(error, config, ctx);
-  if (target.code !== "query_failed") return target;
+  // A lost connection mid-way still owes the caller the list of what already ran.
+  const partlyApplied = !atomic && applied.length > 0;
+  if (target.code !== "query_failed" && !partlyApplied) return target;
   const statement = statements[failedAt] ?? "";
   // A rolled-back transaction ran nothing, so every other statement is unrun.
   const notRun = atomic
@@ -65,6 +67,7 @@ function ddlFailed(
     null,
     { error: "ddl_failed", message: target.message, statement, applied, notRun },
     null,
+    { cause: target },
   );
 }
 

@@ -95,10 +95,10 @@ async function readOriginal(
   return adapter.design(db, draft.originalRef);
 }
 
+/** MySQL tables live in the URL's database, so a ref's schema must never retarget the op. */
 function resolvedRef(engine: EngineId, ref: TableRef): TableRef {
-  return engine === "postgres" && ref.schema === null
-    ? { schema: "public", table: ref.table }
-    : ref;
+  if (engine !== "postgres") return { schema: null, table: ref.table };
+  return { schema: ref.schema ?? "public", table: ref.table };
 }
 
 export function createSchemaService(host: SchemaHost): SchemaService {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TableDesign, TableDraft } from "@dpilot/shared";
 import type { ConnectionConfig } from "../connections/types.ts";
+import { TargetError } from "../engines/types.ts";
 import { driverError, FakeSqlFactory } from "../testing/fake-sql.ts";
 import { diff } from "./design-diff.ts";
 import {
@@ -599,5 +600,19 @@ describe("schema adapters", () => {
     expect(atomic.failure).toMatchObject({ applied: [], notRun: ["A", "C"] });
     expect(fake.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(await adapter.run("app", ["A"], false)).toEqual({ applied: ["A"] });
+  });
+
+  test("a lost connection after earlier statements still reports what was applied", async () => {
+    const fake = new FakeSqlFactory();
+    fake.respondExecute(/BAD/, driverError({ code: "ECONNRESET" }, "socket closed"));
+    const adapter = createMysqlSchemaAdapter(config, fake.factory, ctx);
+    const failure = await adapter.run("app", ["A", "BAD", "C"], false).catch((error) => error);
+    expect(failure).toBeInstanceOf(SchemaError);
+    expect(failure.code).toBe("ddl_failed");
+    expect(failure.failure).toMatchObject({ statement: "BAD", applied: ["A"], notRun: ["C"] });
+    expect(failure.cause).toBeInstanceOf(TargetError);
+    expect(failure.cause.code).toBe("unreachable");
+    const first = await adapter.run("app", ["BAD"], false).catch((error) => error);
+    expect(first).toBeInstanceOf(TargetError);
   });
 });

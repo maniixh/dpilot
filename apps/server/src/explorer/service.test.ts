@@ -3,9 +3,10 @@ import type { EngineId } from "@dpilot/shared";
 import { createConnectionService } from "../connections/service.ts";
 import type { ConnectionService } from "../connections/types.ts";
 import { DockerUnavailableError } from "../docker/types.ts";
-import type { AdapterContext, DataAdapter } from "../engines/types.ts";
+import { type AdapterContext, type DataAdapter, TargetError } from "../engines/types.ts";
 import { buildContainerSpec } from "../instances/engine-specs.ts";
 import { createInstanceService, type InstanceService } from "../instances/service.ts";
+import { SchemaError } from "../schema/types.ts";
 import { openStore } from "../store/database.ts";
 import type { KeyStore } from "../store/types.ts";
 import { FakeEngineApi } from "../testing/fake-engine-api.ts";
@@ -173,6 +174,16 @@ test("keeps the adapter after a query failure", async () => {
     code: "query_failed",
   });
   expect(sql.closed).toHaveLength(0);
+});
+
+test("evicts the adapter when a partly applied schema change lost its connection", async () => {
+  addServer("orders");
+  await explorer.run("s.orders", (a) => a.databases());
+  const lost = new SchemaError("ddl_failed", "socket closed", null, null, null, {
+    cause: new TargetError("unreachable", "socket closed"),
+  });
+  await expect(explorer.schema("s.orders", () => Promise.reject(lost))).rejects.toBe(lost);
+  expect(sql.closed).toHaveLength(1);
 });
 
 test("returns not found for an unknown target", async () => {

@@ -232,3 +232,14 @@ test("truncate and drop need confirmation; rename does not", async () => {
   expect(ran.every((r) => !r.atomic)).toBe(true);
   expect(invalidated).toEqual(["c.1/app", "c.1/app"]);
 });
+
+test("MySQL table ops stay in the URL's database whatever schema the ref names", async () => {
+  const other = { schema: "billing", table: "notes" };
+  const preview = await service.tablePreview("c.1", "app", { ref: other, op: { kind: "drop" } });
+  expect(preview.statements).toEqual(["DROP TABLE `notes`"]);
+  await service.tableApply("c.1", "app", {
+    ref: other,
+    op: { kind: "rename", to: "memos" },
+  });
+  expect(ran.map((r) => r.statements)).toEqual([["RENAME TABLE `notes` TO `memos`"]]);
+});

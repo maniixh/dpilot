@@ -36,6 +36,12 @@ const PASSWORD_LOST_REASON = "Enter the password again to browse it.";
 /** Failures that mean the session itself is bad, so the cached adapter must go. */
 const CONNECTION_FAILURES = new Set(["auth_failed", "unreachable", "tls_failed", "timeout"]);
 
+/** True for a connection failure, or an error (like a partly applied DDL report) caused by one. */
+function isConnectionFailure(error: unknown): boolean {
+  const target = error instanceof Error && !(error instanceof TargetError) ? error.cause : error;
+  return target instanceof TargetError && CONNECTION_FAILURES.has(target.code);
+}
+
 interface CacheEntry {
   fingerprint: string;
   config: ConnectionConfig;
@@ -234,7 +240,7 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
     try {
       return await use(entry);
     } catch (error) {
-      if (error instanceof TargetError && CONNECTION_FAILURES.has(error.code)) {
+      if (isConnectionFailure(error)) {
         if (cache.get(target) === entry) await forget(target);
       }
       throw error;
