@@ -183,13 +183,13 @@ test("refuses every schema change on a read-only connection", async () => {
   readOnly = true;
   const draft = { ...draftOf(current), comment: "hello" };
   const attempts = [
-    service.preview("c.1", "app", { draft, version: "v1" }),
-    service.apply("c.1", "app", { draft, version: "v1", confirmed: true }),
-    service.tablePreview("c.1", "app", { ref, op: { kind: "drop" } }),
-    service.tableApply("c.1", "app", { ref, op: { kind: "drop" }, confirmed: true }),
+    () => service.preview("c.1", "app", { draft, version: "v1" }),
+    () => service.apply("c.1", "app", { draft, version: "v1", confirmed: true }),
+    () => service.tablePreview("c.1", "app", { ref, op: { kind: "drop" } }),
+    () => service.tableApply("c.1", "app", { ref, op: { kind: "drop" }, confirmed: true }),
   ];
   for (const attempt of attempts) {
-    await expect(attempt).rejects.toMatchObject({ code: "read_only" });
+    await expect(attempt()).rejects.toMatchObject({ code: "read_only" });
   }
   expect(touched).toBe(0);
   expect(ran).toEqual([]);

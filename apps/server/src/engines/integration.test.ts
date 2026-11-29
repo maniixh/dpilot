@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { DraftColumn, EngineId, QueryRequest, TableDesign, TableDraft } from "@dpilot/shared";
+import type {
+  DdlFailure,
+  DraftColumn,
+  EngineId,
+  QueryRequest,
+  TableDesign,
+  TableDraft,
+} from "@dpilot/shared";
 import { generatePassword, isPortFree } from "../cli/runtime.ts";
 import type { ConnectionConfig } from "../connections/types.ts";
 import { createDockerClient } from "../docker/client.ts";
@@ -10,6 +17,7 @@ import { bunSessionFactory } from "../query/bun-session.ts";
 import { createQueryService } from "../query/service.ts";
 import type { QueryService } from "../query/types.ts";
 import { diff } from "../schema/design-diff.ts";
+import { createSchemaService } from "../schema/service.ts";
 import type { SchemaAdapter } from "../schema/types.ts";
 import { openStore } from "../store/database.ts";
 import { createHistoryStore } from "../store/history.ts";
@@ -927,6 +935,181 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         }
         throw new Error("expected an invalid_request");
       };
+
+      const serviceFor = (adapter: SchemaAdapter, readOnly = false) =>
+        createSchemaService({
+          schema: (_target, use) => use(adapter, { managed: true, readOnly }, fixture.engine),
+          invalidate: () => {},
+        });
+
+      test("the service previews exactly what it applies", async () => {
+        const adapter = schemaAdapter();
+        const service = serviceFor(adapter);
+        try {
+          const created = newDraft(ref("m4_svc_same"), [idColumn(), text("title")], {
+            primaryKey: { name: null, columns: ["id"] },
+          });
+          await service.apply("t", SCRATCH_DB, { draft: created, version: null, confirmed: false });
+          const design = await service.design("t", SCRATCH_DB, created.ref);
+          const edited = {
+            ...draftOf(design),
+            comment: "edited",
+            columns: [...draftOf(design).columns, text("extra", { comment: "it's" })],
+          };
+          const request = { draft: edited, version: design.version };
+          const preview = await service.preview("t", SCRATCH_DB, request);
+          const result = await service.apply("t", SCRATCH_DB, { ...request, confirmed: false });
+          expect(preview.statements.length).toBeGreaterThan(0);
+          expect(result.applied).toEqual(preview.statements);
+          const reread = await service.design("t", SCRATCH_DB, created.ref);
+          expect(reread.columns.map((c) => c.name)).toEqual(["id", "title", "extra"]);
+          const again = await service.preview("t", SCRATCH_DB, {
+            draft: draftOf(reread),
+            version: reread.version,
+          });
+          expect(again.statements).toEqual([]);
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      test("rejects a stale design after a concurrent ALTER and runs nothing", async () => {
+        const adapter = schemaAdapter();
+        const service = serviceFor(adapter);
+        try {
+          const created = newDraft(ref("m4_svc_stale"), [int("id"), text("note")]);
+          await service.apply("t", SCRATCH_DB, { draft: created, version: null, confirmed: false });
+          const design = await service.design("t", SCRATCH_DB, created.ref);
+          await raw("ALTER TABLE m4_svc_stale ADD COLUMN sneaky INT");
+          const edited = { ...draftOf(design), comment: "mine" };
+          await expect(
+            service.apply("t", SCRATCH_DB, {
+              draft: edited,
+              version: design.version,
+              confirmed: true,
+            }),
+          ).rejects.toMatchObject({ code: "stale_design" });
+          const reread = await service.design("t", SCRATCH_DB, created.ref);
+          expect(reread.comment).toBe("");
+          expect(reread.columns.map((c) => c.name)).toContain("sneaky");
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      test("asks for confirmation before dropping a column, then drops it", async () => {
+        const adapter = schemaAdapter();
+        const service = serviceFor(adapter);
+        try {
+          const created = newDraft(ref("m4_svc_drop"), [int("id"), text("note")]);
+          await service.apply("t", SCRATCH_DB, { draft: created, version: null, confirmed: false });
+          const design = await service.design("t", SCRATCH_DB, created.ref);
+          const draft = draftOf(design);
+          const dropped = { ...draft, columns: draft.columns.filter((c) => c.name !== "note") };
+          const request = { draft: dropped, version: design.version };
+          const refusal = await service
+            .apply("t", SCRATCH_DB, { ...request, confirmed: false })
+            .catch((error: unknown) => error);
+          expect(refusal).toMatchObject({ code: "confirmation_required" });
+          const statements = (refusal as { statements: string[] }).statements;
+          expect(statements.join(" ")).toContain("DROP COLUMN");
+          expect((await service.design("t", SCRATCH_DB, created.ref)).columns).toHaveLength(2);
+          const result = await service.apply("t", SCRATCH_DB, { ...request, confirmed: true });
+          expect(result.applied).toEqual(statements);
+          const reread = await service.design("t", SCRATCH_DB, created.ref);
+          expect(reread.columns.map((c) => c.name)).toEqual(["id"]);
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      test("refuses changes on a read-only connection and leaves the table alone", async () => {
+        const adapter = schemaAdapter();
+        const writer = serviceFor(adapter);
+        const reader = serviceFor(adapter, true);
+        try {
+          const created = newDraft(ref("m4_svc_ro"), [int("id")]);
+          await writer.apply("t", SCRATCH_DB, { draft: created, version: null, confirmed: false });
+          const design = await writer.design("t", SCRATCH_DB, created.ref);
+          const request = { draft: { ...draftOf(design), comment: "no" }, version: design.version };
+          await expect(
+            reader.apply("t", SCRATCH_DB, { ...request, confirmed: true }),
+          ).rejects.toMatchObject({ code: "read_only" });
+          await expect(
+            reader.tableApply("t", SCRATCH_DB, {
+              ref: created.ref,
+              op: { kind: "drop" },
+              confirmed: true,
+            }),
+          ).rejects.toMatchObject({ code: "read_only" });
+          expect((await reader.design("t", SCRATCH_DB, created.ref)).version).toBe(design.version);
+        } finally {
+          await adapter.close();
+        }
+      });
+
+      test("ddl_failed reports what ran and what did not", async () => {
+        const adapter = schemaAdapter();
+        const service = serviceFor(adapter);
+        try {
+          const parent = newDraft(ref("m4_svc_parent"), [int("id", { nullable: false })], {
+            primaryKey: { name: null, columns: ["id"] },
+          });
+          await service.apply("t", SCRATCH_DB, { draft: parent, version: null, confirmed: false });
+          const child = newDraft(
+            ref("m4_svc_child"),
+            [int("id", { nullable: false }), int("pid"), text("tag")],
+            {
+              primaryKey: { name: null, columns: ["id"] },
+              foreignKeys: [
+                {
+                  name: "fk_p",
+                  columns: ["pid"],
+                  refSchema: pg ? "public" : null,
+                  refTable: "m4_svc_parent",
+                  refColumns: ["id"],
+                  onDelete: "no_action",
+                  onUpdate: "no_action",
+                  originalName: null,
+                },
+              ],
+            },
+          );
+          await service.apply("t", SCRATCH_DB, { draft: child, version: null, confirmed: false });
+          await raw(
+            "INSERT INTO m4_svc_child (id, tag) VALUES (1, 'dup')",
+            "INSERT INTO m4_svc_child (id, tag) VALUES (2, 'dup')",
+          );
+          const design = await service.design("t", SCRATCH_DB, child.ref);
+          const draft = draftOf(design);
+          const edited = {
+            ...draft,
+            foreignKeys: draft.foreignKeys.map((f) => ({ ...f, onDelete: "cascade" as const })),
+            indexes: [
+              index("uq_tag", [{ column: "tag", direction: "asc", length: null }], {
+                unique: true,
+              }),
+            ],
+          };
+          const failure = await service
+            .apply("t", SCRATCH_DB, { draft: edited, version: design.version, confirmed: true })
+            .catch((error: unknown) => error);
+          expect(failure).toMatchObject({ code: "ddl_failed" });
+          const body = (failure as { failure: DdlFailure }).failure;
+          expect(body.error).toBe("ddl_failed");
+          expect(body.statement.length).toBeGreaterThan(0);
+          if (pg) {
+            expect(body.applied).toEqual([]);
+          } else {
+            expect(body.applied).toHaveLength(1);
+            expect(body.applied[0]).toContain("DROP FOREIGN KEY");
+            expect(body.notRun).toHaveLength(1);
+            expect(body.notRun[0]).toContain("ADD");
+          }
+        } finally {
+          await adapter.close();
+        }
+      });
 
       if (!pg) {
         test("keeps binary defaults when another attribute is edited", async () => {

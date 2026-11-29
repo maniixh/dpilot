@@ -107,7 +107,7 @@ export function createSchemaService(host: SchemaHost): SchemaService {
     target: TargetId,
     use: (adapter: SchemaAdapter, engine: EngineId) => Promise<T>,
   ): Promise<T> {
-    return host.schema(target, (adapter, ctx, engine) => {
+    return host.schema(target, async (adapter, ctx, engine) => {
       requireWritable(ctx);
       return use(adapter, engine);
     });
