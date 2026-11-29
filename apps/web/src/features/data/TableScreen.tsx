@@ -9,6 +9,7 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { ApiError } from "../../api/client.ts";
+import { useIsReadOnlyTarget } from "../../api/connections.ts";
 import { useRowCount, useRows, useTableMeta, useUpdateRow } from "../../api/data.ts";
 import { useSchemaOptions } from "../../api/schema.ts";
 import { buttonClass } from "../../ui/button.ts";
@@ -70,6 +71,7 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
   const tab = showTabs ? requestedTab : "data";
   const dialect = summary === undefined ? null : dialectOf(summary.engine);
   const designer = useTableDesigner(target, db, ref, showTabs);
+  const readOnly = useIsReadOnlyTarget(target);
   const features = useSchemaOptions(target, db, showTabs).data?.features ?? null;
   const [sort, setSort] = useState<Sort[]>([]);
   const [filters, setFilters] = useState<Filter[]>([]);
@@ -239,8 +241,12 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
         </p>
       )}
 
-      {showTabs && <TableActions target={target} db={db} tableRef={ref} />}
-      {showTabs && <DraftBar designer={designer} target={target} db={db} features={features} />}
+      {showTabs && !readOnly && (
+        <TableActions target={target} db={db} tableRef={ref} onApplied={designer.discard} />
+      )}
+      {showTabs && !readOnly && (
+        <DraftBar designer={designer} target={target} db={db} features={features} />
+      )}
       {showTabs && <TableTabs target={target} db={db} schema={schema} table={table} active={tab} />}
       <div
         {...(showTabs
@@ -249,7 +255,13 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
         className="flex flex-col gap-5"
       >
         {showTabs && tab === "structure" && dialect !== null ? (
-          <StructureTab designer={designer} target={target} db={db} dialect={dialect} />
+          <StructureTab
+            designer={designer}
+            target={target}
+            db={db}
+            dialect={dialect}
+            readOnly={readOnly}
+          />
         ) : showTabs && tab === "ddl" ? (
           <DdlTab target={target} db={db} tableRef={ref} />
         ) : meta.data === undefined ? (

@@ -11,6 +11,7 @@ import {
   newDraftColumn,
   removeColumn,
   renameColumn,
+  rowKeys,
   setDefaultKind,
   togglePrimaryKey,
   updateColumn,
@@ -45,6 +46,7 @@ const rowButton =
 
 export function ColumnGrid(props: ColumnGridProps) {
   const { draft, base, options, selected, onEdit } = props;
+  const keys = rowKeys(draft.columns);
   const typeListId = useId();
   const canMove = options.features.columnPosition;
   const last = draft.columns.length - 1;
@@ -90,8 +92,7 @@ export function ColumnGrid(props: ColumnGridProps) {
               const inKey = draft.primaryKey?.columns.includes(column.name) === true;
               return (
                 <ColumnRow
-                  // biome-ignore lint/suspicious/noArrayIndexKey: columns have no stable id, and a rename must keep focus
-                  key={index}
+                  key={keys[index]}
                   column={column}
                   lock={lock}
                   status={status}

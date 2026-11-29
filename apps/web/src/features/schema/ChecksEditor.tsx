@@ -1,6 +1,6 @@
 import type { SchemaOptions, TableDesign, TableDraft } from "@dpilot/shared";
 import { cellInputClass } from "../../ui/form.tsx";
-import { addCheck, removeCheck, updateCheck } from "./draft-model.ts";
+import { addCheck, removeCheck, rowKeys, updateCheck } from "./draft-model.ts";
 
 interface ChecksEditorProps {
   draft: TableDraft;
@@ -20,6 +20,7 @@ function nextName(draft: TableDraft): string {
 }
 
 export function ChecksEditor({ draft, base, features, onEdit }: ChecksEditorProps) {
+  const keys = rowKeys(draft.checks);
   const lockOf = (originalName: string | null): string | null => {
     const original = base?.checks.find((check) => check.name === originalName);
     return original === undefined || original.editable
@@ -43,8 +44,7 @@ export function ChecksEditor({ draft, base, features, onEdit }: ChecksEditorProp
         {draft.checks.map((check, index) => {
           const lock = lockOf(check.originalName);
           return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: checks have no stable id, and a rename must keep focus
-            <li key={index} className="flex flex-col gap-1">
+            <li key={keys[index]} className="flex flex-col gap-1">
               {lock === null ? (
                 <div className="grid grid-cols-[minmax(8rem,1fr)_minmax(12rem,3fr)_auto] items-center gap-2">
                   <input

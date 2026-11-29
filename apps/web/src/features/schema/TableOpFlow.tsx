@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { useTableOp } from "../../api/schema.ts";
 import { databaseHref, tableHref } from "../explorer/paths.ts";
+import { leaveWithoutAsking } from "./LeaveGuard.tsx";
 import { useOpenInEditor } from "./open-in-editor.ts";
 import { DropDialog, RenameDialog } from "./PromptDialogs.tsx";
 import { ReviewFlow } from "./ReviewFlow.tsx";
@@ -14,6 +15,7 @@ interface TableOpFlowProps {
   db: string;
   tableRef: TableRef;
   action: TableAction;
+  onApplied?: () => void;
   onClose: () => void;
 }
 
@@ -23,7 +25,14 @@ const CONSEQUENCE = {
 } as const;
 
 /** Rename, truncate or drop one table: ask what's needed, preview, then apply. */
-export function TableOpFlow({ target, db, tableRef, action, onClose }: TableOpFlowProps) {
+export function TableOpFlow({
+  target,
+  db,
+  tableRef,
+  action,
+  onApplied,
+  onClose,
+}: TableOpFlowProps) {
   const [op, setOp] = useState<TableOp | null>(null);
   const [, navigate] = useLocation();
   const ops = useTableOp(target, db);
@@ -39,11 +48,15 @@ export function TableOpFlow({ target, db, tableRef, action, onClose }: TableOpFl
         onCancel={onClose}
         onDone={() => {
           onClose();
-          if (op.kind === "rename") {
-            navigate(tableHref(target, db, tableRef.schema, op.to));
-          } else if (op.kind === "drop") {
-            navigate(databaseHref(target, db));
-          }
+          onApplied?.();
+          // The unsaved draft belongs to the table that just changed, so it isn't worth asking.
+          leaveWithoutAsking(() => {
+            if (op.kind === "rename") {
+              navigate(tableHref(target, db, tableRef.schema, op.to));
+            } else if (op.kind === "drop") {
+              navigate(databaseHref(target, db));
+            }
+          });
         }}
       />
     );

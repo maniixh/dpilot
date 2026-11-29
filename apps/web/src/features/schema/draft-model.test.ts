@@ -13,6 +13,7 @@ import {
   newDraftColumn,
   removeColumn,
   renameColumn,
+  rowKeys,
   setDefaultKind,
   setPrimaryKey,
   togglePrimaryKey,
@@ -182,8 +183,66 @@ describe("draft-model", () => {
     expect(removeColumn(draftFromDesign(design), 0).primaryKey).toBeNull();
   });
 
+  test("removeColumn leaves emptied indexes and foreign keys out of the draft", () => {
+    const byTotal = design.indexes[0];
+    if (byTotal === undefined) throw new Error("fixture has an index");
+    const withFk: TableDesign = {
+      ...design,
+      indexes: [
+        ...design.indexes,
+        {
+          ...byTotal,
+          name: "by_both",
+          parts: [
+            { column: "total", direction: "asc", length: null },
+            { column: "note", direction: "asc", length: null },
+          ],
+        },
+      ],
+      foreignKeys: [
+        {
+          name: "fk",
+          columns: ["total"],
+          refSchema: null,
+          refTable: "x",
+          refColumns: ["id"],
+          onDelete: "no_action",
+          onUpdate: "no_action",
+          editable: true,
+          reason: null,
+        },
+      ],
+    };
+    const draft = removeColumn(draftFromDesign(withFk), 1);
+    expect(draft.indexes.map((i) => i.name)).toEqual(["by_both"]);
+    expect(draft.indexes[0]?.parts).toEqual([{ column: "note", direction: "asc", length: null }]);
+    expect(draft.foreignKeys).toEqual([]);
+    expect(validateDraft(draft, features)).toEqual([]);
+  });
+
+  test("draftFromDesign leaves the live AUTO_INCREMENT counter out of the draft", () => {
+    const counted = { ...design, options: { ...design.options, autoIncrement: "42" } };
+    const draft = draftFromDesign(counted);
+    expect(draft.options.autoIncrement).toBeNull();
+    expect(isDirty(counted, draft)).toBe(false);
+  });
+
+  test("rowKeys keep existing rows' keys through renames and number new rows in order", () => {
+    let draft = addColumn(draftFromDesign(design), newDraftColumn("a"));
+    draft = addColumn(draft, newDraftColumn("b"));
+    const before = rowKeys(draft.columns);
+    expect(before).toEqual(["old-id", "old-total", "old-note", "new-0", "new-1"]);
+    const renamed = renameColumn(draft, 1, "amount");
+    expect(rowKeys(renamed.columns)).toEqual(before);
+    expect(rowKeys(moveColumn(draft, 2, 0).columns).slice(0, 3)).toEqual([
+      "old-note",
+      "old-id",
+      "old-total",
+    ]);
+  });
+
   test("validateDraft flags keys that name a column that is gone", () => {
-    const draft = removeColumn(draftFromDesign(design), 1);
+    const draft = updateColumn(draftFromDesign(design), 1, { name: "amount" });
     expect(validateDraft(draft, features)).toContain(
       'Index "by_total" uses the missing column "total".',
     );

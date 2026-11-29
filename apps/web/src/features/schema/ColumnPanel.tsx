@@ -227,6 +227,7 @@ function Generated(props: {
 function Position(props: { draft: TableDraft; index: number; onEdit: ColumnPanelProps["onEdit"] }) {
   const { draft, index } = props;
   const others = draft.columns.filter((_, i) => i !== index);
+  const positions = Array.from({ length: draft.columns.length }, (_, position) => position);
   return (
     <Field label="Position">
       {(id) => (
@@ -239,8 +240,7 @@ function Position(props: { draft: TableDraft; index: number; onEdit: ColumnPanel
           }}
           className={inputClass}
         >
-          {draft.columns.map((_, position) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: positions are the values
+          {positions.map((position) => (
             <option key={position} value={position}>
               {position === 0 ? "First" : `After ${others[position - 1]?.name ?? ""}`}
             </option>

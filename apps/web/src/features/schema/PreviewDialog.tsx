@@ -33,6 +33,9 @@ export function PreviewDialog(props: PreviewDialogProps) {
       ref={dialog}
       aria-labelledby={titleId}
       onClose={props.onCancel}
+      onCancel={(event) => {
+        if (pending) event.preventDefault();
+      }}
       className="m-auto w-[min(48rem,calc(100vw-2rem))] rounded-md bg-chart p-6 text-ink shadow-xl backdrop:bg-ink/40"
     >
       <h2 id={titleId} className="text-xl font-semibold">
@@ -73,6 +76,7 @@ export function PreviewDialog(props: PreviewDialogProps) {
       <div className="mt-6 flex flex-wrap justify-end gap-3">
         <button
           type="button"
+          disabled={pending}
           onClick={() => dialog.current?.close()}
           className={buttonClass.secondary}
         >

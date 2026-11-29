@@ -11,6 +11,8 @@ interface StructureTabProps {
   target: string;
   db: string;
   dialect: Dialect;
+  /** A read-only connection shows the structure without any way to edit it. */
+  readOnly: boolean;
 }
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -24,7 +26,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
-export function StructureTab({ designer, target, db, dialect }: StructureTabProps) {
+export function StructureTab({ designer, target, db, dialect, readOnly }: StructureTabProps) {
   const options = useSchemaOptions(target, db);
   const { base, draft, query } = designer;
 
@@ -46,13 +48,15 @@ export function StructureTab({ designer, target, db, dialect }: StructureTabProp
 
   return (
     <div className="flex flex-col gap-8">
-      <DraftEditor
-        draft={draft}
-        base={base}
-        dialect={dialect}
-        options={options.data}
-        onEdit={designer.edit}
-      />
+      <fieldset disabled={readOnly} className="min-w-0 border-0 p-0">
+        <DraftEditor
+          draft={draft}
+          base={base}
+          dialect={dialect}
+          options={options.data}
+          onEdit={designer.edit}
+        />
+      </fieldset>
 
       {indexes.length > 0 && (
         <Section id="structure-indexes" title="Indexes">

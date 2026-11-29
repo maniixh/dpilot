@@ -46,7 +46,8 @@ export function draftFromDesign(design: TableDesign): TableDraft {
     ref: design.ref,
     originalRef: design.ref,
     comment: design.comment,
-    options: design.options,
+    // The live counter is not a setting; null leaves it alone unless the user types a value.
+    options: { ...design.options, autoIncrement: null },
     columns: design.columns.map(columnOf),
     primaryKey: design.primaryKey,
     indexes: design.indexes.map(indexOf),
@@ -231,14 +232,26 @@ export const updateColumn = (
 export function removeColumn(draft: TableDraft, index: number): TableDraft {
   const removed = draft.columns[index];
   const next = { ...draft, columns: removeAt(draft.columns, index) };
-  return removed === undefined ? draft : withoutKeyColumn(next, removed.name);
+  return removed === undefined ? draft : withoutReferences(next, removed.name);
 }
 
-function withoutKeyColumn(draft: TableDraft, name: string): TableDraft {
-  if (draft.primaryKey === null) return draft;
+/** Like the engines: the column leaves keys and indexes (empty ones go) and its foreign keys go. */
+function withoutReferences(draft: TableDraft, name: string): TableDraft {
+  const indexes = draft.indexes
+    .map((item) => ({
+      ...item,
+      parts: item.parts.filter((part) => !("column" in part && part.column === name)),
+    }))
+    .filter((item) => item.parts.length > 0);
+  const keyless = {
+    ...draft,
+    indexes,
+    foreignKeys: draft.foreignKeys.filter((fk) => !fk.columns.includes(name)),
+  };
+  if (keyless.primaryKey === null) return keyless;
   return setPrimaryKey(
-    draft,
-    draft.primaryKey.columns.filter((column) => column !== name),
+    keyless,
+    keyless.primaryKey.columns.filter((column) => column !== name),
   );
 }
 
@@ -319,6 +332,17 @@ export function columnLock(design: TableDesign, column: DraftColumn): string | n
 }
 
 export type ColumnStatus = "new" | "changed" | "unchanged";
+
+/**
+ * React keys for draft rows. Existing rows keep theirs through renames and moves (originalName
+ * never changes); new rows are keyed by their place among the new rows, so typing keeps focus.
+ */
+export function rowKeys(rows: readonly { originalName: string | null }[]): string[] {
+  let added = 0;
+  return rows.map((row) =>
+    row.originalName === null ? `new-${added++}` : `old-${row.originalName}`,
+  );
+}
 
 export function columnStatus(design: TableDesign | null, column: DraftColumn): ColumnStatus {
   const original =

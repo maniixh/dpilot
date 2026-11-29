@@ -19,6 +19,12 @@ export function useConnections(enabled: boolean) {
   });
 }
 
+/** True when the target is a saved connection marked read-only. */
+export function useIsReadOnlyTarget(target: string): boolean {
+  const connections = useConnections(target.startsWith("c."));
+  return (connections.data ?? []).some((saved) => `c.${saved.id}` === target && saved.readOnly);
+}
+
 export function useConnection(id: string) {
   return useQuery({
     queryKey: keys.connection(id),

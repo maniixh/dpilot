@@ -18,6 +18,18 @@ type HistoryWrite = (
 
 const here = () => window.location.pathname + window.location.search;
 
+let skipGuard = false;
+
+/** Runs a navigation the guard must let through, e.g. after the table it guards is gone. */
+export function leaveWithoutAsking(navigate: () => void): void {
+  skipGuard = true;
+  try {
+    navigate();
+  } finally {
+    skipGuard = false;
+  }
+}
+
 /**
  * While mounted, asks before the page is left: closing the tab, any in-app navigation (wouter
  * writes to `history`, so that is where it's caught) and the browser's back and forward buttons.
@@ -35,7 +47,7 @@ export function LeaveGuard({ when }: { when: boolean }) {
     const intercept = (write: HistoryWrite, isReplace: boolean): HistoryWrite =>
       function (this: History, state, unused, url) {
         const to = url === undefined || url === null ? null : new URL(url, window.location.href);
-        if (to !== null && isLeaving(true, window.location.pathname, to.pathname)) {
+        if (!skipGuard && to !== null && isLeaving(true, window.location.pathname, to.pathname)) {
           setPending({ url: to.pathname + to.search + to.hash, state, replace: isReplace });
           return;
         }

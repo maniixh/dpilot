@@ -6,6 +6,8 @@ interface TableActionsProps {
   target: string;
   db: string;
   tableRef: TableRef;
+  /** A rename, truncate or drop went through. */
+  onApplied: () => void;
 }
 
 const ACTIONS: { action: TableAction; label: string; danger: boolean }[] = [
@@ -15,7 +17,7 @@ const ACTIONS: { action: TableAction; label: string; danger: boolean }[] = [
 ];
 
 /** Rename, truncate and drop for the table on screen. */
-export function TableActions({ target, db, tableRef }: TableActionsProps) {
+export function TableActions({ target, db, tableRef, onApplied }: TableActionsProps) {
   const [open, setOpen] = useState<TableAction | null>(null);
   return (
     <fieldset aria-label="Table actions" className="flex flex-wrap gap-2">
@@ -37,6 +39,7 @@ export function TableActions({ target, db, tableRef }: TableActionsProps) {
           db={db}
           tableRef={tableRef}
           action={open}
+          onApplied={onApplied}
           onClose={() => setOpen(null)}
         />
       )}

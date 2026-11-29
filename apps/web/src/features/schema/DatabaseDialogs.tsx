@@ -3,9 +3,10 @@ import { useId, useState } from "react";
 import { useLocation } from "wouter";
 import { useDatabaseOp, useSchemaOp, useSchemaOptions } from "../../api/schema.ts";
 import { inputClass } from "../../ui/form.tsx";
-import { databaseHref } from "../explorer/paths.ts";
+import { databaseHref, parseExplorerPath } from "../explorer/paths.ts";
+import { leaveWithoutAsking } from "./LeaveGuard.tsx";
 import { useOpenInEditor } from "./open-in-editor.ts";
-import { type CreateDatabaseForm, createDatabaseOp } from "./ops-model.ts";
+import { type CreateDatabaseForm, createDatabaseOp, schemaOpRedirect } from "./ops-model.ts";
 import { DropDialog, NameField, PromptDialog, RenameDialog } from "./PromptDialogs.tsx";
 import { ReviewFlow } from "./ReviewFlow.tsx";
 
@@ -241,6 +242,7 @@ export function SchemaOpFlow(props: {
   const { target, db, schema, action, onClose } = props;
   const [op, setOp] = useState<SchemaOp | null>(null);
   const [name, setName] = useState("");
+  const [, navigate] = useLocation();
   const ops = useSchemaOp(target, db);
   const openInEditor = useOpenInEditor(target, db);
 
@@ -251,7 +253,15 @@ export function SchemaOpFlow(props: {
         run={(confirmed) => ops.apply.mutateAsync({ op, confirmed })}
         onOpenInEditor={openInEditor}
         onCancel={onClose}
-        onDone={onClose}
+        onDone={() => {
+          onClose();
+          const here = window.location;
+          const to = schemaOpRedirect(parseExplorerPath(here.pathname), here.search, op, {
+            target,
+            db,
+          });
+          if (to !== null) leaveWithoutAsking(() => navigate(to, { replace: true }));
+        }}
       />
     );
   }
