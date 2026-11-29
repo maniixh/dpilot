@@ -1,6 +1,8 @@
 import {
+  databaseOpRequestSchema,
   designApplyRequestSchema,
   designPreviewRequestSchema,
+  schemaOpRequestSchema,
   tableOpRequestSchema,
 } from "@dpilot/shared";
 import { zValidator } from "@hono/zod-validator";
@@ -10,6 +12,7 @@ import type { SchemaService } from "../schema/service.ts";
 import { invalidRequest } from "./validation.ts";
 
 const name = z.string().min(1).max(128);
+const targetParam = z.object({ target: z.string() });
 const dbParam = z.object({ target: z.string(), db: name });
 const tableQuery = z.object({ schema: name.optional(), table: name });
 
@@ -79,6 +82,42 @@ export function schemaRoutes(schema: SchemaService) {
       async (c) => {
         const { target, db } = c.req.valid("param");
         return c.json(await schema.tableApply(target, db, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:target/databases/preview",
+      zValidator("param", targetParam, invalidRequest),
+      zValidator("json", databaseOpRequestSchema, invalidRequest),
+      async (c) => {
+        const { target } = c.req.valid("param");
+        return c.json(await schema.databasePreview(target, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:target/databases/apply",
+      zValidator("param", targetParam, invalidRequest),
+      zValidator("json", databaseOpRequestSchema, invalidRequest),
+      async (c) => {
+        const { target } = c.req.valid("param");
+        return c.json(await schema.databaseApply(target, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:target/db/:db/schemas/preview",
+      zValidator("param", dbParam, invalidRequest),
+      zValidator("json", schemaOpRequestSchema, invalidRequest),
+      async (c) => {
+        const { target, db } = c.req.valid("param");
+        return c.json(await schema.schemaPreview(target, db, c.req.valid("json")));
+      },
+    )
+    .post(
+      "/:target/db/:db/schemas/apply",
+      zValidator("param", dbParam, invalidRequest),
+      zValidator("json", schemaOpRequestSchema, invalidRequest),
+      async (c) => {
+        const { target, db } = c.req.valid("param");
+        return c.json(await schema.schemaApply(target, db, c.req.valid("json")));
       },
     );
 }

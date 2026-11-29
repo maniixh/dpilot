@@ -940,6 +940,11 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         createSchemaService({
           schema: (_target, use) => use(adapter, { managed: true, readOnly }, fixture.engine),
           invalidate: () => {},
+          forget: () => adapter.close(),
+          resolve: async () => ({
+            config: { ...config(), database: SCRATCH_DB },
+            ctx: { managed: true, readOnly },
+          }),
         });
 
       test("the service previews exactly what it applies", async () => {
@@ -1111,6 +1116,79 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         }
       });
 
+      test("creates and drops a throwaway database, closing our own client first", async () => {
+        const adapter = schemaAdapter();
+        const service = serviceFor(adapter);
+        const name = "dpilot_m4_tmp";
+        const create = {
+          kind: "create",
+          name,
+          charset: pg ? null : "utf8mb4",
+          collation: pg ? null : "utf8mb4_general_ci",
+          encoding: pg ? "UTF8" : null,
+          locale: pg ? "C" : null,
+        } as const;
+        const exists = async () => {
+          const rows = await rawQuery(
+            pg
+              ? `SELECT datname FROM pg_database WHERE datname = '${name}'`
+              : `SELECT schema_name FROM information_schema.schemata WHERE schema_name = '${name}'`,
+          );
+          return rows.length > 0;
+        };
+        try {
+          await raw(`DROP DATABASE IF EXISTS ${name}`);
+          const preview = await service.databasePreview("t", { op: create });
+          const result = await service.databaseApply("t", { op: create });
+          expect(result.applied).toEqual(preview.statements);
+          expect(await exists()).toBe(true);
+          // Opens (and caches) a client bound to the new database.
+          await adapter.literalMode(name);
+          const drop = { kind: "drop", name, confirmName: name, force: false } as const;
+          await expect(service.databaseApply("t", { op: drop })).rejects.toMatchObject({
+            code: "confirmation_required",
+          });
+          await service.databaseApply("t", { op: drop, confirmed: true });
+          expect(await exists()).toBe(false);
+          const own = { ...drop, name: SCRATCH_DB, confirmName: SCRATCH_DB };
+          await expect(
+            service.databaseApply("t", { op: own, confirmed: true }),
+          ).rejects.toMatchObject({ code: "invalid_request" });
+        } finally {
+          await raw(`DROP DATABASE IF EXISTS ${name}`);
+          await adapter.close();
+        }
+      });
+
+      if (pg) {
+        test("creates, renames and drops a schema", async () => {
+          const adapter = schemaAdapter();
+          const service = serviceFor(adapter);
+          const schemas = async () =>
+            (await rawQuery("SELECT schema_name FROM information_schema.schemata")).map((row) =>
+              String(row.schema_name),
+            );
+          try {
+            await service.schemaApply("t", SCRATCH_DB, { op: { kind: "create", name: "m4_sch" } });
+            expect(await schemas()).toContain("m4_sch");
+            await service.schemaApply("t", SCRATCH_DB, {
+              op: { kind: "rename", name: "m4_sch", to: "m4_sch2" },
+            });
+            const drop = { kind: "drop", name: "m4_sch2", confirmName: "m4_sch2" } as const;
+            await expect(service.schemaApply("t", SCRATCH_DB, { op: drop })).rejects.toMatchObject({
+              code: "confirmation_required",
+            });
+            await service.schemaApply("t", SCRATCH_DB, { op: drop, confirmed: true });
+            expect(await schemas()).not.toContain("m4_sch2");
+          } finally {
+            await raw(
+              "DROP SCHEMA IF EXISTS m4_sch CASCADE",
+              "DROP SCHEMA IF EXISTS m4_sch2 CASCADE",
+            );
+            await adapter.close();
+          }
+        });
+      }
       if (!pg) {
         test("keeps binary defaults when another attribute is edited", async () => {
           const adapter = schemaAdapter();

@@ -312,6 +312,16 @@ export const schemaOpSchema = z.discriminatedUnion("kind", [
 ]);
 export type SchemaOp = z.infer<typeof schemaOpSchema>;
 
+export const databaseOpRequestSchema = z
+  .object({ op: databaseOpSchema, confirmed: z.boolean().optional() })
+  .strict();
+export type DatabaseOpRequest = z.infer<typeof databaseOpRequestSchema>;
+
+export const schemaOpRequestSchema = z
+  .object({ op: schemaOpSchema, confirmed: z.boolean().optional() })
+  .strict();
+export type SchemaOpRequest = z.infer<typeof schemaOpRequestSchema>;
+
 export const schemaFeaturesSchema = z
   .object({
     columnPosition: z.boolean(),

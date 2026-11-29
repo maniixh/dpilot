@@ -1,9 +1,11 @@
 import type {
   ApplyResult,
+  DatabaseOpRequest,
   DesignApplyRequest,
   DesignPreviewRequest,
   Dialect,
   EngineId,
+  SchemaOpRequest,
   SchemaOptions,
   SchemaPreview,
   TableDesign,
@@ -14,6 +16,7 @@ import type {
 } from "@dpilot/shared";
 import type { AdapterContext } from "../engines/types.ts";
 import type { Explorer } from "../explorer/types.ts";
+import { buildDatabaseOp, buildSchemaOp } from "./database-ops.ts";
 import { diff } from "./design-diff.ts";
 import { buildMysql } from "./mysql-ddl.ts";
 import { buildPostgres } from "./postgres-ddl.ts";
@@ -28,9 +31,13 @@ export interface SchemaService {
   apply(target: TargetId, db: string, request: DesignApplyRequest): Promise<ApplyResult>;
   tablePreview(target: TargetId, db: string, request: TableOpRequest): Promise<SchemaPreview>;
   tableApply(target: TargetId, db: string, request: TableOpRequest): Promise<ApplyResult>;
+  databasePreview(target: TargetId, request: DatabaseOpRequest): Promise<SchemaPreview>;
+  databaseApply(target: TargetId, request: DatabaseOpRequest): Promise<ApplyResult>;
+  schemaPreview(target: TargetId, db: string, request: SchemaOpRequest): Promise<SchemaPreview>;
+  schemaApply(target: TargetId, db: string, request: SchemaOpRequest): Promise<ApplyResult>;
 }
 
-export type SchemaHost = Pick<Explorer, "schema" | "invalidate">;
+export type SchemaHost = Pick<Explorer, "schema" | "invalidate" | "forget" | "resolve">;
 
 const READ_ONLY_MESSAGE = "This connection is read-only, so its structure can't be changed.";
 
@@ -101,7 +108,41 @@ function resolvedRef(engine: EngineId, ref: TableRef): TableRef {
   return { schema: ref.schema ?? "public", table: ref.table };
 }
 
+/** Database statements run on a database that stays: the configured one, or an always-present one. */
+function maintenanceDatabase(engine: EngineId, configured: string | null): string {
+  return configured ?? (engine === "postgres" ? "postgres" : "information_schema");
+}
+
+function requirePostgres(engine: EngineId): void {
+  if (engine === "postgres") return;
+  throw new SchemaError(
+    "unsupported",
+    "Only Postgres has schemas.",
+    null,
+    null,
+    "Only Postgres has schemas.",
+  );
+}
+
 export function createSchemaService(host: SchemaHost): SchemaService {
+  async function databasePreview(
+    target: TargetId,
+    request: DatabaseOpRequest,
+  ): Promise<{ preview: SchemaPreview; db: string }> {
+    const { config } = await host.resolve(target);
+    return change(target, async (adapter, engine) => {
+      const db = maintenanceDatabase(engine, config.database);
+      const { features } = await adapter.options(db);
+      const preview = buildDatabaseOp(
+        dialectOf(engine),
+        request.op,
+        await adapter.literalMode(db),
+        { current: config.database, forceSupported: features.dropDatabaseForce },
+      );
+      return { preview, db };
+    });
+  }
+
   /** Runs a change on the target's schema adapter; a read-only target is refused first. */
   function change<T>(
     target: TargetId,
@@ -167,6 +208,34 @@ export function createSchemaService(host: SchemaHost): SchemaService {
           resolvedRef(engine, request.ref),
           request.op,
         );
+        return execute(target, adapter, engine, db, preview, request.confirmed ?? false);
+      }),
+
+    databasePreview: async (target, request) => (await databasePreview(target, request)).preview,
+
+    databaseApply: async (target, request) => {
+      const { preview, db } = await databasePreview(target, request);
+      if (preview.destructive && request.confirmed !== true) throw confirmationRequired(preview);
+      const { kind } = request.op;
+      // Postgres refuses to drop or rename a database that has open sessions, ours included.
+      if (kind === "drop" || kind === "rename") await host.forget(target);
+      try {
+        return await change(target, (adapter) => adapter.run(db, preview.statements, false));
+      } finally {
+        host.invalidate(target, request.op.name);
+      }
+    },
+
+    schemaPreview: (target, _db, request) =>
+      change(target, async (_adapter, engine) => {
+        requirePostgres(engine);
+        return buildSchemaOp(request.op);
+      }),
+
+    schemaApply: (target, db, request) =>
+      change(target, async (adapter, engine) => {
+        requirePostgres(engine);
+        const preview = buildSchemaOp(request.op);
         return execute(target, adapter, engine, db, preview, request.confirmed ?? false);
       }),
   };

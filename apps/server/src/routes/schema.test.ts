@@ -48,6 +48,10 @@ const failing = (error: SchemaError): SchemaService => {
     apply: reject,
     tablePreview: reject,
     tableApply: reject,
+    databasePreview: reject,
+    databaseApply: reject,
+    schemaPreview: reject,
+    schemaApply: reject,
   };
 };
 
@@ -238,4 +242,34 @@ test("serves the design, DDL and options reads", async () => {
     ddl: "CREATE TABLE notes ();\n",
   });
   expect(await (await get("schema-options")).json()).toMatchObject({ types: ["int"] });
+});
+
+test("database and schema operations preview and apply through the routes", async () => {
+  const { post } = setup();
+  const create = { op: { kind: "create", name: "shop", encoding: "UTF8" } };
+  const full = {
+    op: { ...create.op, charset: null, collation: null, locale: null },
+  };
+  const preview = await post("/databases/preview", full);
+  expect(preview.status).toBe(200);
+  expect(await preview.json()).toMatchObject({
+    statements: [`CREATE DATABASE "shop" TEMPLATE template0 ENCODING 'UTF8'`],
+    destructive: false,
+  });
+  expect((await post("/databases/preview", create)).status).toBe(400);
+  const protectedDrop = {
+    op: { kind: "drop", name: "template1", confirmName: "template1", force: false },
+  };
+  const refused = await post("/databases/apply", protectedDrop);
+  expect(refused.status).toBe(400);
+  const unconfirmed = await post("/databases/apply", {
+    op: { kind: "drop", name: "shop", confirmName: "shop", force: false },
+  });
+  expect(unconfirmed.status).toBe(409);
+  expect(await unconfirmed.json()).toMatchObject({ error: "confirmation_required" });
+  const schemaPreview = await post("/db/app/schemas/preview", {
+    op: { kind: "create", name: "sales" },
+  });
+  expect(schemaPreview.status).toBe(200);
+  expect(await schemaPreview.json()).toMatchObject({ statements: ['CREATE SCHEMA "sales"'] });
 });

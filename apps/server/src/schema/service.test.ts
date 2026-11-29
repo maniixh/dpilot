@@ -7,6 +7,7 @@ import type {
   TableDraft,
   TableRef,
 } from "@dpilot/shared";
+import type { ConnectionConfig } from "../connections/types.ts";
 import type { AdapterContext } from "../engines/types.ts";
 import type { Explorer } from "../explorer/types.ts";
 import { column, draftOf, newDraft } from "../testing/schema-fixtures.ts";
@@ -81,7 +82,23 @@ const adapter: SchemaAdapter = {
   close: async () => {},
 };
 
-const host: Pick<Explorer, "schema" | "invalidate"> = {
+const config: ConnectionConfig = {
+  engine: "mysql",
+  host: "127.0.0.1",
+  port: 3306,
+  username: "root",
+  password: "pw",
+  database: "app",
+  tls: { mode: "off", ca: null },
+  readOnly: false,
+};
+let forgotten: string[];
+
+const host: Pick<Explorer, "schema" | "invalidate" | "forget" | "resolve"> = {
+  forget: async (target) => {
+    forgotten.push(target);
+  },
+  resolve: async () => ({ config, ctx: { managed: false, readOnly } }),
   schema: async (_target, use) => {
     const ctx: AdapterContext = { managed: false, readOnly };
     return use(adapter, ctx, engine);
@@ -100,6 +117,7 @@ beforeEach(() => {
   readOnly = false;
   touched = 0;
   invalidated = [];
+  forgotten = [];
   engine = "mysql";
 });
 
@@ -242,4 +260,64 @@ test("MySQL table ops stay in the URL's database whatever schema the ref names",
     op: { kind: "rename", to: "memos" },
   });
   expect(ran.map((r) => r.statements)).toEqual([["RENAME TABLE `notes` TO `memos`"]]);
+});
+
+const createShop = {
+  kind: "create",
+  name: "shop",
+  charset: "utf8mb4",
+  collation: null,
+  encoding: null,
+  locale: null,
+} as const;
+const dropShop = { kind: "drop", name: "shop", confirmName: "shop", force: false } as const;
+
+test("creates a database without confirmation, on the configured database", async () => {
+  await service.databaseApply("c.1", { op: createShop });
+  expect(ran).toEqual([
+    { statements: ["CREATE DATABASE `shop` CHARACTER SET 'utf8mb4'"], atomic: false },
+  ]);
+  expect(forgotten).toEqual([]);
+});
+
+test("a database drop needs confirmation, then closes cached clients first", async () => {
+  await expect(service.databaseApply("c.1", { op: dropShop })).rejects.toMatchObject({
+    code: "confirmation_required",
+    statements: ["DROP DATABASE `shop`"],
+  });
+  expect(ran).toEqual([]);
+  expect(forgotten).toEqual([]);
+  await service.databaseApply("c.1", { op: dropShop, confirmed: true });
+  expect(forgotten).toEqual(["c.1"]);
+  expect(ran.map((r) => r.statements)).toEqual([["DROP DATABASE `shop`"]]);
+  expect(invalidated).toEqual(["c.1/shop"]);
+});
+
+test("refuses database drops on a read-only connection", async () => {
+  readOnly = true;
+  await expect(service.databasePreview("c.1", { op: dropShop })).rejects.toMatchObject({
+    code: "read_only",
+  });
+  await expect(
+    service.databaseApply("c.1", { op: dropShop, confirmed: true }),
+  ).rejects.toMatchObject({ code: "read_only" });
+  await expect(
+    service.schemaApply("c.1", "app", { op: { kind: "create", name: "s" } }),
+  ).rejects.toMatchObject({ code: "read_only" });
+  expect(ran).toEqual([]);
+  expect(forgotten).toEqual([]);
+});
+
+test("schemas exist only on Postgres and apply atomically there", async () => {
+  await expect(
+    service.schemaPreview("c.1", "app", { op: { kind: "create", name: "sales" } }),
+  ).rejects.toMatchObject({ code: "unsupported" });
+  engine = "postgres";
+  await service.schemaApply("c.1", "app", { op: { kind: "create", name: "sales" } });
+  await expect(
+    service.schemaApply("c.1", "app", {
+      op: { kind: "drop", name: "sales", confirmName: "sales" },
+    }),
+  ).rejects.toMatchObject({ code: "confirmation_required" });
+  expect(ran).toEqual([{ statements: ['CREATE SCHEMA "sales"'], atomic: true }]);
 });
