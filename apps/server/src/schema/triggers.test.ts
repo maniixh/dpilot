@@ -38,11 +38,17 @@ const mysqlCtx = (triggers: TriggerDesign[] = []): TriggerContext => ({
   ref: mysqlRef,
   triggers,
   functionInUse: false,
+  takenFunctions: new Set(),
 });
-const pgCtx = (triggers: TriggerDesign[] = [], functionInUse = false): TriggerContext => ({
+const pgCtx = (
+  triggers: TriggerDesign[] = [],
+  functionInUse = false,
+  takenFunctions: string[] = [],
+): TriggerContext => ({
   ref: pgRef,
   triggers,
   functionInUse,
+  takenFunctions: new Set(takenFunctions),
 });
 
 const fn = managedFunctionName("shop", "orders", "audit");
@@ -298,5 +304,65 @@ describe("any dialect", () => {
     expect(code(() => buildTrigger("mysql", rename, mysqlCtx([existing(), other])))).toBe(
       "invalid_request",
     );
+  });
+});
+
+describe("shared and leftover functions", () => {
+  const replaceRequest = () =>
+    request({
+      ref: pgRef,
+      op: "replace",
+      originalName: "audit",
+      version: "v1",
+      trigger: pgInput({ body: "BEGIN RETURN OLD; END" }),
+    });
+
+  test("replacing a trigger whose function is shared leaves that function alone", () => {
+    const { statements } = buildTrigger("postgres", replaceRequest(), pgCtx([managed()], true));
+    const fresh = `${fn}_1`;
+    expect(statements.join("\n")).not.toContain("OR REPLACE");
+    expect(statements.some((s) => s.startsWith("DROP FUNCTION"))).toBe(false);
+    expect(statements[1]).toContain(`CREATE FUNCTION "shop"."${fresh}"()`);
+    expect(statements[3]).toContain(`EXECUTE FUNCTION "shop"."${fresh}"()`);
+  });
+
+  test("a create never reuses a function name that already exists", () => {
+    const { statements } = buildTrigger(
+      "postgres",
+      request({ ref: pgRef, trigger: pgInput() }),
+      pgCtx([], false, [fn, `${fn}_1`]),
+    );
+    expect(statements[0]).toContain(`CREATE FUNCTION "shop"."${fn}_2"()`);
+  });
+});
+
+describe("MySQL firing order", () => {
+  const sibling = (name: string, extra: Partial<TriggerDesign> = {}) =>
+    existing({ name, version: `v-${name}`, ...extra });
+  const replace = (triggers: TriggerDesign[], extra: Partial<TriggerInput> = {}) =>
+    buildTrigger(
+      "mysql",
+      request({
+        op: "replace",
+        originalName: "b",
+        version: "v-b",
+        trigger: input({ name: "b", ...extra }),
+      }),
+      mysqlCtx(triggers),
+    ).statements[1];
+
+  test("replace keeps its place by preceding the next trigger on the same event", () => {
+    const others = [sibling("a"), sibling("b"), sibling("x", { events: ["update"] }), sibling("c")];
+    expect(replace(others)).toBe(
+      "CREATE TRIGGER `b` AFTER INSERT ON `orders` FOR EACH ROW PRECEDES `c` SET @n = 1",
+    );
+  });
+
+  test("the last trigger, or one that changes timing or event, needs no clause", () => {
+    const list = [sibling("a"), sibling("b")];
+    expect(replace(list)).not.toContain("PRECEDES");
+    const withNext = [sibling("b"), sibling("c")];
+    expect(replace(withNext, { timing: "before" })).not.toContain("PRECEDES");
+    expect(replace(withNext, { events: ["delete"] })).not.toContain("PRECEDES");
   });
 });

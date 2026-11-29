@@ -21,6 +21,8 @@ export interface TriggerContext {
   triggers: readonly TriggerDesign[];
   /** Whether a trigger on any other table (or this one) still uses the target's function. */
   functionInUse: boolean;
+  /** Names of Dpilot-style functions already in the table's schema; never reused or replaced. */
+  takenFunctions: ReadonlySet<string>;
 }
 
 const EVENT_ORDER = ["insert", "update", "delete", "truncate"] as const;
@@ -96,12 +98,26 @@ function existingTrigger(request: TriggerOpRequest, context: TriggerContext): Tr
   return found;
 }
 
-function mysqlCreate(ref: TableRef, trigger: TriggerInput): string {
+/** The trigger that fires right after `old` on the same timing and event, if the op keeps both. */
+function nextSibling(
+  triggers: readonly TriggerDesign[],
+  old: TriggerDesign,
+  trigger: TriggerInput,
+): string | null {
+  const [event] = trigger.events;
+  if (old.timing !== trigger.timing || old.events[0] !== event) return null;
+  const same = triggers.filter((item) => item.timing === old.timing && item.events[0] === event);
+  const index = same.findIndex((item) => item.name === old.name);
+  return same[index + 1]?.name ?? null;
+}
+
+function mysqlCreate(ref: TableRef, trigger: TriggerInput, precedes: string | null): string {
   const timing = TIMINGS[trigger.timing];
   const event = (trigger.events[0] ?? "insert").toUpperCase();
   const name = quoteIdent("mysql", trigger.name);
   const body = bodyText("mysql", trigger.body);
-  return `CREATE TRIGGER ${name} ${timing} ${event} ON ${qualified("mysql", ref)} FOR EACH ROW ${body}`;
+  const order = precedes === null ? "" : ` PRECEDES ${quoteIdent("mysql", precedes)}`;
+  return `CREATE TRIGGER ${name} ${timing} ${event} ON ${qualified("mysql", ref)} FOR EACH ROW${order} ${body}`;
 }
 
 /** A tag the body doesn't contain, so the body can't end its own quoting early. */
@@ -114,6 +130,19 @@ function dollarTag(body: string): string {
 function functionName(ref: TableRef, name: string): string {
   const schema = ref.schema ?? "public";
   return `${quoteIdent("postgres", schema)}.${quoteIdent("postgres", name)}()`;
+}
+
+/** The hash name, or the first numbered variant of it that no function in the schema uses. */
+function freshFunctionName(
+  schema: string,
+  table: string,
+  name: string,
+  taken: ReadonlySet<string>,
+) {
+  const base = managedFunctionName(schema, table, name);
+  let candidate = base;
+  for (let n = 1; taken.has(candidate); n++) candidate = `${base}_${n}`;
+  return candidate;
 }
 
 function postgresFunction(ref: TableRef, name: string, body: string, replace: boolean): string[] {
@@ -168,11 +197,11 @@ function build(
   const { trigger } = request;
   const { ref } = context;
   if (dialect === "mysql") {
-    if (old === null) return { statements: [mysqlCreate(ref, trigger)], warnings: [] };
+    if (old === null) return { statements: [mysqlCreate(ref, trigger, null)], warnings: [] };
     const drop = `DROP TRIGGER ${quoteIdent("mysql", old.name)}`;
     if (request.op === "drop") return { statements: [drop], warnings: [] };
     return {
-      statements: [drop, mysqlCreate(ref, trigger)],
+      statements: [drop, mysqlCreate(ref, trigger, nextSibling(context.triggers, old, trigger))],
       warnings: [
         "MySQL can't change a trigger in place. If the new definition fails, the old trigger is already gone.",
       ],
@@ -180,7 +209,7 @@ function build(
   }
   const schema = ref.schema ?? "public";
   if (old === null) {
-    const fn = managedFunctionName(schema, ref.table, trigger.name);
+    const fn = freshFunctionName(schema, ref.table, trigger.name, context.takenFunctions);
     return {
       statements: [
         ...postgresFunction(ref, fn, trigger.body, false),
@@ -193,13 +222,21 @@ function build(
     return { statements: postgresDrop(ref, old, !context.functionInUse), warnings: [] };
   }
   const renamed = trigger.name !== old.name;
-  const fn = renamed
-    ? managedFunctionName(schema, ref.table, trigger.name)
-    : (old.functionName ?? managedFunctionName(schema, ref.table, trigger.name));
+  // A function other triggers share is never rewritten; this trigger moves to a fresh one.
+  const inPlace = !renamed && !context.functionInUse && old.functionName !== null;
+  const fn =
+    inPlace && old.functionName !== null
+      ? old.functionName
+      : freshFunctionName(
+          schema,
+          ref.table,
+          trigger.name,
+          new Set([...context.takenFunctions, old.functionName ?? ""]),
+        );
   return {
     statements: [
       ...postgresDrop(ref, old, renamed && !context.functionInUse),
-      ...postgresFunction(ref, fn, trigger.body, !renamed),
+      ...postgresFunction(ref, fn, trigger.body, inPlace),
       postgresTrigger(ref, trigger, fn),
     ],
     warnings: [],

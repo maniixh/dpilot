@@ -18,6 +18,7 @@ import { createQueryService } from "../query/service.ts";
 import type { QueryService } from "../query/types.ts";
 import { diff } from "../schema/design-diff.ts";
 import { createSchemaService } from "../schema/service.ts";
+import { managedFunctionName } from "../schema/triggers.ts";
 import type { SchemaAdapter } from "../schema/types.ts";
 import { openStore } from "../store/database.ts";
 import { createHistoryStore } from "../store/history.ts";
@@ -1268,7 +1269,140 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         }
       });
 
+      const triggerInput = (name: string, body: string) => ({
+        name,
+        timing: "before" as const,
+        events: ["insert" as const],
+        level: "row" as const,
+        when: null,
+        body,
+      });
+
+      if (!pg) {
+        test("replacing a trigger keeps its place in the firing order", async () => {
+          const adapter = schemaAdapter();
+          const service = serviceFor(adapter);
+          const tableRef = ref("m4_ord_t");
+          const append = (letter: string) =>
+            `SET NEW.note = CONCAT(IFNULL(NEW.note, ''), '${letter}')`;
+          const op = (
+            kind: "create" | "replace",
+            name: string,
+            letter: string,
+            old: { name: string; version: string } | null = null,
+          ) => ({
+            ref: tableRef,
+            op: kind,
+            trigger: triggerInput(name, append(letter)),
+            originalName: old?.name ?? null,
+            version: old?.version ?? null,
+            confirmed: true,
+          });
+          try {
+            await raw("CREATE TABLE m4_ord_t (id INT PRIMARY KEY, note VARCHAR(20))");
+            for (const [name, letter] of [
+              ["m4_a", "a"],
+              ["m4_b", "b"],
+              ["m4_c", "c"],
+            ] as const) {
+              await service.triggerApply("t", SCRATCH_DB, op("create", name, letter));
+            }
+            const before = await service.design("t", SCRATCH_DB, tableRef);
+            expect(before.triggers.map((item) => item.name)).toEqual(["m4_a", "m4_b", "m4_c"]);
+            const middle = before.triggers[1];
+            if (!middle) throw new Error("missing trigger");
+            await service.triggerApply("t", SCRATCH_DB, op("replace", "m4_b", "B", middle));
+            const after = await service.design("t", SCRATCH_DB, tableRef);
+            expect(after.triggers.map((item) => item.name)).toEqual(["m4_a", "m4_b", "m4_c"]);
+            await raw("INSERT INTO m4_ord_t (id) VALUES (1)");
+            const [row] = await rawQuery("SELECT note FROM m4_ord_t WHERE id = 1");
+            expect(row?.note).toBe("aBc");
+          } finally {
+            await raw("DROP TABLE IF EXISTS m4_ord_t");
+            await adapter.close();
+          }
+        });
+      }
+
       if (pg) {
+        test("partition clones of a trigger are neither listed nor counted as users", async () => {
+          const adapter = schemaAdapter();
+          const service = serviceFor(adapter);
+          const body = "BEGIN RETURN NEW; END";
+          try {
+            await raw(
+              "CREATE TABLE m4_part (id INT, note VARCHAR(20)) PARTITION BY RANGE (id)",
+              "CREATE TABLE m4_part_1 PARTITION OF m4_part FOR VALUES FROM (0) TO (100)",
+              `CREATE FUNCTION m4_part_fn() RETURNS trigger LANGUAGE plpgsql AS $$ ${body} $$`,
+              "COMMENT ON FUNCTION m4_part_fn() IS 'dpilot:trigger'",
+              "CREATE TRIGGER m4_pt BEFORE INSERT ON m4_part FOR EACH ROW EXECUTE FUNCTION m4_part_fn()",
+            );
+            const child = ref("m4_part_1");
+            expect((await service.design("t", SCRATCH_DB, child)).triggers).toEqual([]);
+            expect(await adapter.functionUsers(SCRATCH_DB, child, "m4_part_fn")).toBe(1);
+            const create = {
+              ref: child,
+              op: "create" as const,
+              trigger: triggerInput("m4_own", body),
+              originalName: null,
+              version: null,
+              confirmed: true,
+            };
+            const names = () =>
+              rawQuery("SELECT proname FROM pg_proc WHERE proname LIKE 'dpilot_trg_%'");
+            await service.triggerApply("t", SCRATCH_DB, create);
+            const [own] = (await service.design("t", SCRATCH_DB, child)).triggers;
+            expect(own).toMatchObject({ name: "m4_own", managed: true });
+            await service.triggerApply("t", SCRATCH_DB, {
+              ...create,
+              op: "drop",
+              originalName: "m4_own",
+              version: own?.version ?? null,
+            });
+            expect(await names()).toEqual([]);
+            await service.triggerApply("t", SCRATCH_DB, create);
+            expect(await names()).toHaveLength(1);
+          } finally {
+            await raw(
+              "DROP TABLE IF EXISTS m4_part",
+              "DROP FUNCTION IF EXISTS m4_part_fn()",
+              "DROP FUNCTION IF EXISTS dpilot_trg_x()",
+            );
+            await adapter.close();
+          }
+        });
+
+        test("a leftover function with the computed name is never overwritten", async () => {
+          const adapter = schemaAdapter();
+          const service = serviceFor(adapter);
+          try {
+            await raw("CREATE TABLE m4_left (id INT PRIMARY KEY)");
+            const name = managedFunctionName("public", "m4_left", "m4_lt");
+            await raw(
+              `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$`,
+            );
+            await service.triggerApply("t", SCRATCH_DB, {
+              ref: ref("m4_left"),
+              op: "create",
+              trigger: triggerInput("m4_lt", "BEGIN RETURN NEW; END"),
+              originalName: null,
+              version: null,
+              confirmed: true,
+            });
+            const [row] = await rawQuery(`SELECT prosrc FROM pg_proc WHERE proname = '${name}'`);
+            expect(String(row?.prosrc)).toContain("RETURN OLD");
+            const [made] = (await service.design("t", SCRATCH_DB, ref("m4_left"))).triggers;
+            expect(made?.functionName).toBe(`${name}_1`);
+          } finally {
+            await raw("DROP TABLE IF EXISTS m4_left");
+            await raw(
+              `DROP FUNCTION IF EXISTS ${managedFunctionName("public", "m4_left", "m4_lt")}()`,
+            );
+            await raw("DROP FUNCTION IF EXISTS dpilot_trg_x()");
+            await adapter.close();
+          }
+        });
+
         test("an unmanaged trigger is read-only but can be dropped, keeping its function", async () => {
           const adapter = schemaAdapter();
           const service = serviceFor(adapter);

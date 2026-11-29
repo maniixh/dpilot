@@ -190,10 +190,13 @@ export function createSchemaService(host: SchemaHost): SchemaService {
     );
     const fn = request.op === "create" ? null : (target?.functionName ?? null);
     const users = fn !== null && target?.managed ? await adapter.functionUsers(db, ref, fn) : 0;
+    const takenFunctions =
+      request.op === "drop" ? new Set<string>() : await adapter.managedFunctionNames(db, ref);
     return buildTrigger(dialectOf(engine), request, {
       ref,
       triggers,
       functionInUse: users > 1,
+      takenFunctions,
     });
   }
 

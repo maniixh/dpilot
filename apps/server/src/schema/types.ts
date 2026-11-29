@@ -36,6 +36,7 @@ export interface SchemaAdapter {
   userTypes(db: string, schema: string | null): Promise<Set<string>>;
   /** Triggers (any table) that call the function `name` in the ref's schema; 0 on MySQL. */
   functionUsers(db: string, ref: TableRef, name: string): Promise<number>;
+  managedFunctionNames(db: string, ref: TableRef): Promise<Set<string>>;
   /** Closes the client bound to `db`, if any, leaving other databases' clients open. */
   closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;

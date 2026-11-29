@@ -74,7 +74,7 @@ const INCOMING_SQL = `${FOREIGN_KEY_SELECT}WHERE k.REFERENCED_TABLE_SCHEMA = ? A
 const TRIGGERS_SQL =
   "SELECT TRIGGER_NAME AS name, EVENT_MANIPULATION AS event, ACTION_TIMING AS timing, " +
   "ACTION_STATEMENT AS body FROM information_schema.TRIGGERS " +
-  "WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY ACTION_TIMING, ACTION_ORDER, TRIGGER_NAME";
+  "WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? ORDER BY ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER, TRIGGER_NAME";
 const ENGINES_SQL =
   "SELECT ENGINE AS name FROM information_schema.ENGINES " +
   "WHERE SUPPORT IN ('YES', 'DEFAULT') ORDER BY ENGINE";
@@ -566,6 +566,7 @@ export function createMysqlSchemaAdapter(
       runStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: async () => new Set(),
     functionUsers: async () => 0,
+    managedFunctionNames: async () => new Set(),
     closeDatabase: (db) => clients.closeDatabase(db),
     close: () => clients.close(),
   };

@@ -83,6 +83,7 @@ const adapter: SchemaAdapter = {
   },
   userTypes: async () => new Set(),
   functionUsers: async () => functionUsers,
+  managedFunctionNames: async () => new Set<string>(),
   closeDatabase: async () => {},
   close: async () => {},
 };

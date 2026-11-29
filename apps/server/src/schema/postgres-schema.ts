@@ -119,12 +119,16 @@ const TRIGGERS_SQL = `SELECT t.tgname::text AS name, t.tgtype::int AS type,
   JOIN pg_namespace pn ON pn.oid = p.pronamespace
   JOIN pg_language l ON l.oid = p.prolang
   WHERE n.nspname = $1 AND c.relname = $2 AND NOT t.tgisinternal
+  AND COALESCE((to_jsonb(t) ->> 'tgparentid')::bigint, 0) = 0
   ORDER BY t.tgname`;
 const FUNCTION_USERS_SQL = `SELECT count(*)::int AS total
   FROM pg_trigger t
   JOIN pg_proc p ON p.oid = t.tgfoid
   JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE NOT t.tgisinternal AND n.nspname = $1 AND p.proname = $2`;
+  WHERE NOT t.tgisinternal AND COALESCE((to_jsonb(t) ->> 'tgparentid')::bigint, 0) = 0 AND n.nspname = $1 AND p.proname = $2`;
+const MANAGED_NAMES_SQL = `SELECT p.proname::text AS name
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = $1 AND p.proname LIKE 'dpilot\\_trg\\_%'`;
 const ENCODINGS_SQL =
   "SELECT DISTINCT pg_encoding_to_char(conforencoding)::text AS name FROM pg_conversion ORDER BY 1";
 const COLLATIONS_SQL = "SELECT DISTINCT collname::text AS name FROM pg_collation ORDER BY 1";
@@ -637,6 +641,14 @@ export function createPostgresSchemaAdapter(
     run: (db, statements, atomic) =>
       runStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: (db, schema) => guardedSchema(config, ctx, () => userTypes(db, schema)),
+    managedFunctionNames: (db, ref) =>
+      guardedSchema(config, ctx, async () => {
+        const rows = parseRows(
+          nameRow,
+          await clients.get(db).query(MANAGED_NAMES_SQL, [schemaOf(ref)]),
+        );
+        return new Set(rows.map((row) => row.name));
+      }),
     functionUsers: (db, ref, name) =>
       guardedSchema(config, ctx, async () => {
         const [row] = await clients.get(db).query(FUNCTION_USERS_SQL, [schemaOf(ref), name]);
