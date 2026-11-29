@@ -1,12 +1,15 @@
 import { type EditValue, type Filter, getEngine, type RowsQuery, type Sort } from "@dpilot/shared";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { ApiError } from "../../api/client.ts";
 import { useRowCount, useRows, useTableMeta, useUpdateRow } from "../../api/data.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { inputClass } from "../../ui/form.tsx";
-import { databaseHref } from "../explorer/paths.ts";
+import { databaseHref, parseTableTab } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
+import { DdlTab } from "../schema/DdlTab.tsx";
+import { StructureTab } from "../schema/StructureTab.tsx";
+import { PANEL_ID, TableTabs, tabId } from "../schema/TableTabs.tsx";
 import { AggregateBar } from "./AggregateBar.tsx";
 import { BlobCell } from "./BlobCell.tsx";
 import { ValuePanel } from "./CellView.tsx";
@@ -51,7 +54,9 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
   const summary = state.status === "found" ? state.summary : undefined;
   const ref = useMemo(() => ({ schema, table }), [schema, table]);
   const meta = useTableMeta(target, db, ref);
-
+  const requestedTab = parseTableTab(useSearch());
+  const showTabs = meta.data?.kind === "table";
+  const tab = showTabs ? requestedTab : "data";
   const [sort, setSort] = useState<Sort[]>([]);
   const [filters, setFilters] = useState<Filter[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -220,247 +225,265 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
         </p>
       )}
 
-      {meta.data === undefined ? (
-        meta.isPending ? (
-          <p className="text-slate">Loading…</p>
+      {showTabs && <TableTabs target={target} db={db} schema={schema} table={table} active={tab} />}
+      <div
+        {...(showTabs
+          ? { role: "tabpanel", id: PANEL_ID, "aria-labelledby": tabId(tab) }
+          : undefined)}
+        className="flex flex-col gap-5"
+      >
+        {showTabs && tab === "structure" ? (
+          <StructureTab target={target} db={db} tableRef={ref} />
+        ) : showTabs && tab === "ddl" ? (
+          <DdlTab target={target} db={db} tableRef={ref} />
+        ) : meta.data === undefined ? (
+          meta.isPending ? (
+            <p className="text-slate">Loading…</p>
+          ) : (
+            <ErrorLine error={meta.error} onRetry={() => void meta.refetch()} />
+          )
         ) : (
-          <ErrorLine error={meta.error} onRetry={() => void meta.refetch()} />
-        )
-      ) : (
-        <>
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-3 lg:flex-nowrap">
-            <div className="flex min-w-48 flex-1 flex-col gap-1 sm:max-w-sm">
-              <label htmlFor={searchId} className="text-sm font-medium">
-                Search
-              </label>
-              <input
-                id={searchId}
-                type="search"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                maxLength={200}
-                spellCheck={false}
-                placeholder="Search text columns"
-                className={`${inputClass} py-1.5`}
-              />
-            </div>
-            <button
-              type="button"
-              aria-expanded={filtersOpen}
-              onClick={() => setFiltersOpen((v) => !v)}
-              className={`${buttonClass.secondary} py-1.5`}
-            >
-              {filters.length > 0 ? `Filter (${filters.length})` : "Filter"}
-            </button>
-            <div className="flex flex-col gap-1">
-              <label htmlFor={sizeId} className="text-sm font-medium">
-                Rows per page
-              </label>
-              <select
-                id={sizeId}
-                value={limit}
-                onChange={(e) => setLimit(Number(e.target.value))}
-                className={`${inputClass} w-auto! py-1.5`}
-              >
-                {PAGE_SIZES.map((size) => (
-                  <option key={size} value={size}>
-                    {size}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <nav aria-label="Pages" className="flex shrink-0 items-center gap-3 sm:ml-auto">
-              <p aria-live="polite" className="font-mono text-sm">
-                {pageLabel(offset, total, pageRows.length)}
-              </p>
+          <>
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-3 lg:flex-nowrap">
+              <div className="flex min-w-48 flex-1 flex-col gap-1 sm:max-w-sm">
+                <label htmlFor={searchId} className="text-sm font-medium">
+                  Search
+                </label>
+                <input
+                  id={searchId}
+                  type="search"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  maxLength={200}
+                  spellCheck={false}
+                  placeholder="Search text columns"
+                  className={`${inputClass} py-1.5`}
+                />
+              </div>
               <button
                 type="button"
-                disabled={offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - limit))}
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((v) => !v)}
                 className={`${buttonClass.secondary} py-1.5`}
               >
-                Previous
+                {filters.length > 0 ? `Filter (${filters.length})` : "Filter"}
               </button>
-              <button
-                type="button"
-                disabled={lastPage}
-                onClick={() => setOffset(offset + limit)}
-                className={`${buttonClass.secondary} py-1.5`}
-              >
-                Next
-              </button>
-            </nav>
-          </div>
-
-          <div hidden={!filtersOpen}>
-            <FilterBar columns={columns} onApply={setFilters} />
-          </div>
-
-          <div role="toolbar" aria-label="Edit rows" className="flex flex-wrap items-center gap-3">
-            <button
-              ref={addButton}
-              type="button"
-              disabled={!editable}
-              title={editable ? undefined : notEditableReason}
-              aria-expanded={adding}
-              onClick={() => setAdding(true)}
-              className={`${buttonClass.secondary} py-1.5`}
-            >
-              Add row
-            </button>
-            <button
-              type="button"
-              disabled={!editable || selectedKeys.length === 0}
-              title={editable ? undefined : notEditableReason}
-              onClick={() => setDeleting(true)}
-              className={`${buttonClass.secondary} py-1.5`}
-            >
-              {selectedKeys.length > 0 ? `Delete rows (${selectedKeys.length})` : "Delete rows"}
-            </button>
-            {changes > 0 && (
-              <>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void saveAll()}
-                  className={`${buttonClass.primary} py-1.5`}
+              <div className="flex flex-col gap-1">
+                <label htmlFor={sizeId} className="text-sm font-medium">
+                  Rows per page
+                </label>
+                <select
+                  id={sizeId}
+                  value={limit}
+                  onChange={(e) => setLimit(Number(e.target.value))}
+                  className={`${inputClass} w-auto! py-1.5`}
                 >
-                  {saving ? "Saving…" : `Save ${changes} ${changes === 1 ? "change" : "changes"}`}
-                </button>
+                  {PAGE_SIZES.map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <nav aria-label="Pages" className="flex shrink-0 items-center gap-3 sm:ml-auto">
+                <p aria-live="polite" className="font-mono text-sm">
+                  {pageLabel(offset, total, pageRows.length)}
+                </p>
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={() => {
-                    setPending(discard(pending));
-                    focusGrid();
-                  }}
+                  disabled={offset === 0}
+                  onClick={() => setOffset(Math.max(0, offset - limit))}
                   className={`${buttonClass.secondary} py-1.5`}
                 >
-                  Discard
+                  Previous
                 </button>
-              </>
-            )}
-            {editable && (
-              <p className="text-sm text-slate">Enter or double-click a cell to edit it.</p>
-            )}
-          </div>
+                <button
+                  type="button"
+                  disabled={lastPage}
+                  onClick={() => setOffset(offset + limit)}
+                  className={`${buttonClass.secondary} py-1.5`}
+                >
+                  Next
+                </button>
+              </nav>
+            </div>
 
-          {failed.length > 0 && (
-            <ul role="alert" className="flex flex-col gap-2">
-              {failed.map((row) => (
-                <li key={rowId(row.key)} className="border-l-2 border-down pl-4">
-                  <span className="font-mono text-sm">{describeKey(row.key)}</span>
-                  {" — "}
-                  {row.error}
-                </li>
-              ))}
-            </ul>
-          )}
+            <div hidden={!filtersOpen}>
+              <FilterBar columns={columns} onApply={setFilters} />
+            </div>
 
-          {adding && meta.data !== undefined && editable && (
-            <InsertRowForm
-              target={target}
-              db={db}
-              meta={meta.data}
-              tableRef={ref}
-              onClose={() => {
-                setAdding(false);
-                addButton.current?.focus();
-              }}
-            />
-          )}
-
-          <DeleteRowsDialog
-            open={deleting}
-            target={target}
-            db={db}
-            tableRef={ref}
-            keys={selectedKeys}
-            onClose={(deleted) => {
-              setDeleting(false);
-              if (deleted) {
-                setSelected(new Set());
-                setPending((current) =>
-                  selectedKeys.reduce((rest, key) => discard(rest, key), current),
-                );
-              }
-              focusGrid();
-            }}
-          />
-
-          {rows.data === undefined ? (
-            rows.isPending ? (
-              <p className="text-slate">Loading rows…</p>
-            ) : (
-              <ErrorLine error={rows.error} onRetry={() => void rows.refetch()} />
-            )
-          ) : (
-            <>
-              {rows.isError && <ErrorLine error={rows.error} onRetry={() => void rows.refetch()} />}
-              {pageRows.length === 0 ? (
-                <EmptyRows narrowed={narrowed} offset={offset} onClear={clearNarrowing} />
-              ) : (
-                <div ref={gridArea} className="flex flex-col gap-4 lg:flex-row lg:items-start">
-                  <div className="min-w-0 flex-1">
-                    <DataGrid
-                      columns={columns}
-                      primaryKey={meta.data.primaryKey}
-                      rows={pageRows}
-                      firstRow={offset + 1}
-                      sort={sort}
-                      onSort={(column, additive) => setSort(toggleSort(sort, column, additive))}
-                      active={active}
-                      onActiveChange={(cell) => {
-                        setActive(cell);
-                        setEditCell(null);
-                      }}
-                      editing={editing}
-                      label={`Rows of ${table}`}
-                      busy={rows.isFetching}
-                    />
-                  </div>
-                  {activeColumn !== undefined && activeValue !== undefined && active !== null && (
-                    <aside
-                      className={
-                        "border border-rule bg-white/50 p-4 lg:sticky lg:top-8 lg:w-96 lg:shrink-0"
-                      }
-                    >
-                      <ValuePanel
-                        column={activeColumn}
-                        value={activeValue}
-                        onClose={closePanel}
-                        actions={
-                          activeColumn.kind === "binary" ? (
-                            <BlobCell
-                              key={`${active.row}-${active.col}-${offset}`}
-                              target={target}
-                              db={db}
-                              tableRef={ref}
-                              column={activeColumn.name}
-                              rowKey={pageKeys?.[active.row] ?? null}
-                              isNull={activeValue === null}
-                              editable={editable}
-                              reason={meta.data.readOnlyReason}
-                            />
-                          ) : undefined
-                        }
-                      />
-                    </aside>
-                  )}
-                </div>
+            <div
+              role="toolbar"
+              aria-label="Edit rows"
+              className="flex flex-wrap items-center gap-3"
+            >
+              <button
+                ref={addButton}
+                type="button"
+                disabled={!editable}
+                title={editable ? undefined : notEditableReason}
+                aria-expanded={adding}
+                onClick={() => setAdding(true)}
+                className={`${buttonClass.secondary} py-1.5`}
+              >
+                Add row
+              </button>
+              <button
+                type="button"
+                disabled={!editable || selectedKeys.length === 0}
+                title={editable ? undefined : notEditableReason}
+                onClick={() => setDeleting(true)}
+                className={`${buttonClass.secondary} py-1.5`}
+              >
+                {selectedKeys.length > 0 ? `Delete rows (${selectedKeys.length})` : "Delete rows"}
+              </button>
+              {changes > 0 && (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveAll()}
+                    className={`${buttonClass.primary} py-1.5`}
+                  >
+                    {saving ? "Saving…" : `Save ${changes} ${changes === 1 ? "change" : "changes"}`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      setPending(discard(pending));
+                      focusGrid();
+                    }}
+                    className={`${buttonClass.secondary} py-1.5`}
+                  >
+                    Discard
+                  </button>
+                </>
               )}
-              <AggregateBar
+              {editable && (
+                <p className="text-sm text-slate">Enter or double-click a cell to edit it.</p>
+              )}
+            </div>
+
+            {failed.length > 0 && (
+              <ul role="alert" className="flex flex-col gap-2">
+                {failed.map((row) => (
+                  <li key={rowId(row.key)} className="border-l-2 border-down pl-4">
+                    <span className="font-mono text-sm">{describeKey(row.key)}</span>
+                    {" — "}
+                    {row.error}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {adding && meta.data !== undefined && editable && (
+              <InsertRowForm
                 target={target}
                 db={db}
-                refTable={ref}
-                columns={columns}
-                filters={filters}
-                search={search}
+                meta={meta.data}
+                tableRef={ref}
+                onClose={() => {
+                  setAdding(false);
+                  addButton.current?.focus();
+                }}
               />
-            </>
-          )}
-        </>
-      )}
+            )}
+
+            <DeleteRowsDialog
+              open={deleting}
+              target={target}
+              db={db}
+              tableRef={ref}
+              keys={selectedKeys}
+              onClose={(deleted) => {
+                setDeleting(false);
+                if (deleted) {
+                  setSelected(new Set());
+                  setPending((current) =>
+                    selectedKeys.reduce((rest, key) => discard(rest, key), current),
+                  );
+                }
+                focusGrid();
+              }}
+            />
+
+            {rows.data === undefined ? (
+              rows.isPending ? (
+                <p className="text-slate">Loading rows…</p>
+              ) : (
+                <ErrorLine error={rows.error} onRetry={() => void rows.refetch()} />
+              )
+            ) : (
+              <>
+                {rows.isError && (
+                  <ErrorLine error={rows.error} onRetry={() => void rows.refetch()} />
+                )}
+                {pageRows.length === 0 ? (
+                  <EmptyRows narrowed={narrowed} offset={offset} onClear={clearNarrowing} />
+                ) : (
+                  <div ref={gridArea} className="flex flex-col gap-4 lg:flex-row lg:items-start">
+                    <div className="min-w-0 flex-1">
+                      <DataGrid
+                        columns={columns}
+                        primaryKey={meta.data.primaryKey}
+                        rows={pageRows}
+                        firstRow={offset + 1}
+                        sort={sort}
+                        onSort={(column, additive) => setSort(toggleSort(sort, column, additive))}
+                        active={active}
+                        onActiveChange={(cell) => {
+                          setActive(cell);
+                          setEditCell(null);
+                        }}
+                        editing={editing}
+                        label={`Rows of ${table}`}
+                        busy={rows.isFetching}
+                      />
+                    </div>
+                    {activeColumn !== undefined && activeValue !== undefined && active !== null && (
+                      <aside
+                        className={
+                          "border border-rule bg-white/50 p-4 lg:sticky lg:top-8 lg:w-96 lg:shrink-0"
+                        }
+                      >
+                        <ValuePanel
+                          column={activeColumn}
+                          value={activeValue}
+                          onClose={closePanel}
+                          actions={
+                            activeColumn.kind === "binary" ? (
+                              <BlobCell
+                                key={`${active.row}-${active.col}-${offset}`}
+                                target={target}
+                                db={db}
+                                tableRef={ref}
+                                column={activeColumn.name}
+                                rowKey={pageKeys?.[active.row] ?? null}
+                                isNull={activeValue === null}
+                                editable={editable}
+                                reason={meta.data.readOnlyReason}
+                              />
+                            ) : undefined
+                          }
+                        />
+                      </aside>
+                    )}
+                  </div>
+                )}
+                <AggregateBar
+                  target={target}
+                  db={db}
+                  refTable={ref}
+                  columns={columns}
+                  filters={filters}
+                  search={search}
+                />
+              </>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { databaseHref, editorHref, parseExplorerPath, tableHref, targetHref } from "./paths.ts";
+import {
+  databaseHref,
+  editorHref,
+  parseExplorerPath,
+  parseTableTab,
+  tableHref,
+  targetHref,
+} from "./paths.ts";
 
 describe("explorer paths", () => {
   test("a target path gives the target", () => {
@@ -51,6 +58,18 @@ describe("explorer paths", () => {
       schema: null,
       table: "orders",
     });
+  });
+
+  test("tableHref adds ?tab= for tabs other than Data", () => {
+    expect(tableHref("s.app", "shop", "public", "orders", "ddl")).toBe(
+      "/c/s.app/db/shop/schema/public/table/orders?tab=ddl",
+    );
+    expect(tableHref("s.app", "shop", null, "orders", "data")).toBe(
+      "/c/s.app/db/shop/table/orders",
+    );
+    expect(parseTableTab("?tab=structure")).toBe("structure");
+    expect(parseTableTab("tab=nope")).toBe("data");
+    expect(parseTableTab("")).toBe("data");
   });
 
   test("editorHref with and without db", () => {

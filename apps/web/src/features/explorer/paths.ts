@@ -6,14 +6,25 @@ export function databaseHref(target: string, db: string): string {
   return `${targetHref(target)}/db/${encodeURIComponent(db)}`;
 }
 
+export const TABLE_TABS = ["data", "structure", "ddl"] as const;
+export type TableTab = (typeof TABLE_TABS)[number];
+
+/** Reads `?tab=` from a search string; Data is the default for anything else. */
+export function parseTableTab(search: string): TableTab {
+  const value = new URLSearchParams(search).get("tab");
+  return TABLE_TABS.find((tab) => tab === value) ?? "data";
+}
+
 export function tableHref(
   target: string,
   db: string,
   schema: string | null,
   table: string,
+  tab: TableTab = "data",
 ): string {
   const scope = schema === null ? "" : `/schema/${encodeURIComponent(schema)}`;
-  return `${databaseHref(target, db)}${scope}/table/${encodeURIComponent(table)}`;
+  const path = `${databaseHref(target, db)}${scope}/table/${encodeURIComponent(table)}`;
+  return tab === "data" ? path : `${path}?tab=${tab}`;
 }
 
 export function editorHref(target: string, db: string | null): string {
