@@ -282,6 +282,12 @@ export function buildDataAdapter(
         return Object.fromEntries(tables);
       }),
 
+    invalidate(db) {
+      for (const key of cache.keys()) {
+        if (key.startsWith(`[${JSON.stringify(db)},`)) cache.delete(key);
+      }
+    },
+
     close: () => catalog.close(),
   };
 }

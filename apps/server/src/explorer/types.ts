@@ -1,6 +1,13 @@
-import type { ConnectionTestRequest, TargetId, TargetsResponse, TestResult } from "@dpilot/shared";
+import type {
+  ConnectionTestRequest,
+  EngineId,
+  TargetId,
+  TargetsResponse,
+  TestResult,
+} from "@dpilot/shared";
 import type { ConnectionConfig } from "../connections/types.ts";
 import type { AdapterContext, DataAdapter, ExplorerAdapter } from "../engines/types.ts";
+import type { SchemaAdapter } from "../schema/types.ts";
 
 export interface Explorer {
   /** Dpilot servers and saved connections, with whether each can be browsed now. */
@@ -12,6 +19,13 @@ export interface Explorer {
     target: TargetId,
     use: (adapter: DataAdapter, ctx: AdapterContext) => Promise<T>,
   ): Promise<T>;
+  /** Like `run`, with the target's cached schema adapter, its context and its engine. */
+  schema<T>(
+    target: TargetId,
+    use: (adapter: SchemaAdapter, ctx: AdapterContext, engine: EngineId) => Promise<T>,
+  ): Promise<T>;
+  /** Drops cached table metadata for `db` after its structure changed. */
+  invalidate(target: TargetId, db: string): void;
   /** Connects once with unsaved settings and reports the outcome; never caches. */
   test(request: ConnectionTestRequest): Promise<TestResult>;
   /** Closes and drops the target's cached adapters, if any. */

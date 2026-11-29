@@ -12,7 +12,7 @@ import {
   type ConnectionService,
 } from "../connections/types.ts";
 import { DockerTimeoutError, DockerUnavailableError } from "../docker/types.ts";
-import { createAdapter, createDataAdapter } from "../engines/registry.ts";
+import { createAdapter, createDataAdapter, createSchemaAdapter } from "../engines/registry.ts";
 import {
   type AdapterContext,
   type DataAdapter,
@@ -21,6 +21,7 @@ import {
   TargetError,
 } from "../engines/types.ts";
 import { InstanceError, type InstanceService } from "../instances/service.ts";
+import type { SchemaAdapter } from "../schema/types.ts";
 import type { Explorer } from "./types.ts";
 
 export interface ExplorerDeps {
@@ -42,6 +43,7 @@ interface CacheEntry {
   adapter: ExplorerAdapter;
   /** Created on first use, so browsing a server never opens a data client. */
   data: DataAdapter | null;
+  schema: SchemaAdapter | null;
 }
 
 type Availability = "ready" | "stopped" | "starting" | "unhealthy";
@@ -101,6 +103,7 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
     await Promise.all([
       entry?.adapter.close().catch(() => {}),
       entry?.data?.close().catch(() => {}),
+      entry?.schema?.close().catch(() => {}),
     ]);
   }
 
@@ -217,6 +220,7 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
       ctx,
       adapter: createAdapter(config, deps.sql, ctx),
       data: null,
+      schema: null,
     };
     cache.set(target, entry);
     return entry;
@@ -250,6 +254,16 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
         entry.data ??= createDataAdapter(entry.config, deps.sql, entry.ctx);
         return use(entry.data, entry.ctx);
       }),
+
+    schema: (target, use) =>
+      withEntry(target, (entry) => {
+        entry.schema ??= createSchemaAdapter(entry.config, deps.sql, entry.ctx);
+        return use(entry.schema, entry.ctx, entry.config.engine);
+      }),
+
+    invalidate(target, db) {
+      cache.get(target)?.data?.invalidate(db);
+    },
 
     async test(request) {
       const config = await deps.connections.draft(request);

@@ -65,7 +65,7 @@ function keyFor(dialect: Dialect): KeyFn {
   return dialect === "mysql" ? (name) => name.toLowerCase() : (name) => name;
 }
 
-function identifierTooLong(dialect: Dialect, name: string): boolean {
+export function identifierTooLong(dialect: Dialect, name: string): boolean {
   return dialect === "mysql" ? [...name].length > 64 : encoder.encode(name).length > 63;
 }
 

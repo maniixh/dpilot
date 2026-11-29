@@ -1,5 +1,4 @@
 import type {
-  Dialect,
   DraftColumn,
   DraftIndex,
   EngineId,
@@ -8,14 +7,10 @@ import type {
   TableDraft,
   TableRef,
 } from "@dpilot/shared";
-import { diff } from "../schema/design-diff.ts";
-import { buildMysql } from "../schema/mysql-ddl.ts";
-import { buildPostgres } from "../schema/postgres-ddl.ts";
+import { buildDraftPreview, dialectOf } from "../schema/service.ts";
 import type { SchemaAdapter } from "../schema/types.ts";
 
-export function dialectOf(engine: EngineId): Dialect {
-  return engine === "postgres" ? "postgres" : "mysql";
-}
+export { dialectOf };
 
 export function refFor(engine: EngineId, table: string): TableRef {
   return { schema: engine === "postgres" ? "public" : null, table };
@@ -103,31 +98,15 @@ export function draftOf(design: TableDesign): TableDraft {
 }
 
 /** Diffs and builds exactly as the schema service will. */
-export async function previewDraft(
+export function previewDraft(
   adapter: SchemaAdapter,
   engine: EngineId,
   db: string,
   original: TableDesign | null,
   draft: TableDraft,
 ): Promise<SchemaPreview> {
-  const dialect = dialectOf(engine);
-  const userTypes = await adapter.userTypes(db, draft.ref.schema);
-  const changes = diff(original, draft, { dialect, userTypes });
-  const { features } = await adapter.options(db);
-  const literal = await adapter.literalMode(db);
-  const context = {
-    ref: original?.ref ?? draft.ref,
-    draft,
-    original,
-    literal,
-    features,
-    incoming: original?.incomingForeignKeys ?? [],
-  };
-  return dialect === "postgres"
-    ? buildPostgres(changes, { ...context, userTypes })
-    : buildMysql(changes, { ...context, flavor: engine === "mariadb" ? "mariadb" : "mysql" });
+  return buildDraftPreview(adapter, engine, db, original, draft);
 }
-
 export async function applyDraft(
   adapter: SchemaAdapter,
   engine: EngineId,

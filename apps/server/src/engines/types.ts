@@ -81,6 +81,8 @@ export interface DataAdapter {
   ): Promise<EditResult>;
   /** Column names per table in the schema (at most 2000 tables). */
   completion(db: string, schema: string | null): Promise<Record<string, string[]>>;
+  /** Forgets cached table metadata for `db`, after its structure changed. */
+  invalidate(db: string): void;
   close(): Promise<void>;
 }
 
