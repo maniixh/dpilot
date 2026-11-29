@@ -151,3 +151,20 @@ test("builds schema create, rename and drop without cascading", () => {
     buildSchemaOp({ kind: "drop", name: "pg_catalog", confirmName: "pg_catalog" }),
   ).toThrow(expect.objectContaining({ code: "invalid_request" }));
 });
+
+test("MySQL protection compares names case-insensitively; Postgres stays exact", () => {
+  for (const op of [
+    drop("APP"),
+    { kind: "alter", name: "App", charset: "latin1", collation: null },
+  ] satisfies DatabaseOp[]) {
+    expect(() => buildDatabaseOp("mysql", op, mysqlLiteral, context)).toThrow(
+      expect.objectContaining({ code: "invalid_request" }),
+    );
+  }
+  expect(() => buildDatabaseOp("mysql", drop("MySQL"), mysqlLiteral, context)).toThrow(
+    expect.objectContaining({ code: "invalid_request" }),
+  );
+  expect(buildDatabaseOp("postgres", drop("APP"), pgLiteral, context).statements).toEqual([
+    `DROP DATABASE "APP"`,
+  ]);
+});

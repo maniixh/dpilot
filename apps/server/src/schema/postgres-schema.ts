@@ -546,6 +546,7 @@ export function createPostgresSchemaAdapter(
     run: (db, statements, atomic) =>
       runStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: (db, schema) => guardedSchema(config, ctx, () => userTypes(db, schema)),
+    closeDatabase: (db) => clients.closeDatabase(db),
     close: () => clients.close(),
   };
 }

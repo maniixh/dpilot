@@ -32,6 +32,10 @@ export interface Explorer {
   forget(target: TargetId): Promise<void>;
   /** The target's connection settings and context, for sessions that manage their own client. */
   resolve(target: TargetId): Promise<{ config: ConnectionConfig; ctx: AdapterContext }>;
+  /** Closes only db's clients in the target's cached adapters, and awaits the listeners. */
+  forgetDatabase(target: TargetId, db: string): Promise<void>;
   /** Called whenever a target's cached adapters are dropped: forgotten, or its config changed. */
   onForget(listener: (target: TargetId) => void): void;
+  /** Called by orgetDatabase, before that database's clients close, and awaited. */
+  onForgetDatabase(listener: (target: TargetId, db: string) => Promise<void>): void;
 }

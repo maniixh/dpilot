@@ -35,7 +35,10 @@ function checkName(dialect: Dialect, name: string): void {
 }
 
 function refuseProtected(dialect: Dialect, name: string, context: DatabaseOpContext): void {
-  if (name === context.current) {
+  // MySQL database names are case-insensitive on some servers (lower_case_table_names).
+  const same = (a: string, b: string) =>
+    dialect === "mysql" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  if (context.current !== null && same(name, context.current)) {
     throw invalid(`${name} is the database this connection uses, so it can't be changed here.`);
   }
   if (PROTECTED[dialect].includes(name.toLowerCase())) {

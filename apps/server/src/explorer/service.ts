@@ -119,6 +119,18 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
     for (const listener of forgetListeners) listener(target);
   }
 
+  const forgetDatabaseListeners: ((target: TargetId, db: string) => Promise<void>)[] = [];
+
+  async function forgetDatabase(target: TargetId, db: string): Promise<void> {
+    await Promise.all(forgetDatabaseListeners.map((listener) => listener(target, db)));
+    const entry = cache.get(target);
+    await Promise.all([
+      entry?.adapter.closeDatabase(db).catch(() => {}),
+      entry?.data?.closeDatabase(db).catch(() => {}),
+      entry?.schema?.closeDatabase(db).catch(() => {}),
+    ]);
+  }
+
   async function forget(target: TargetId): Promise<void> {
     const entry = cache.get(target);
     cache.delete(target);
@@ -290,6 +302,7 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
     },
 
     forget,
+    forgetDatabase,
 
     async resolve(target) {
       const { config, ctx } = await entryFor(target);
@@ -298,6 +311,10 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
 
     onForget(listener) {
       forgetListeners.push(listener);
+    },
+
+    onForgetDatabase(listener) {
+      forgetDatabaseListeners.push(listener);
     },
   };
 }

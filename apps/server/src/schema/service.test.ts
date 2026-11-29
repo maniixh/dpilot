@@ -79,6 +79,7 @@ const adapter: SchemaAdapter = {
     return { applied: statements };
   },
   userTypes: async () => new Set(),
+  closeDatabase: async () => {},
   close: async () => {},
 };
 
@@ -94,9 +95,9 @@ const config: ConnectionConfig = {
 };
 let forgotten: string[];
 
-const host: Pick<Explorer, "schema" | "invalidate" | "forget" | "resolve"> = {
-  forget: async (target) => {
-    forgotten.push(target);
+const host: Pick<Explorer, "schema" | "invalidate" | "forgetDatabase" | "resolve"> = {
+  forgetDatabase: async (target, db) => {
+    forgotten.push(`${target}/${db}`);
   },
   resolve: async () => ({ config, ctx: { managed: false, readOnly } }),
   schema: async (_target, use) => {
@@ -280,19 +281,28 @@ test("creates a database without confirmation, on the configured database", asyn
   expect(forgotten).toEqual([]);
 });
 
-test("a database drop needs confirmation, then closes cached clients first", async () => {
+test("a database drop needs confirmation, then runs and invalidates caches", async () => {
   await expect(service.databaseApply("c.1", { op: dropShop })).rejects.toMatchObject({
     code: "confirmation_required",
     statements: ["DROP DATABASE `shop`"],
   });
   expect(ran).toEqual([]);
-  expect(forgotten).toEqual([]);
   await service.databaseApply("c.1", { op: dropShop, confirmed: true });
-  expect(forgotten).toEqual(["c.1"]);
   expect(ran.map((r) => r.statements)).toEqual([["DROP DATABASE `shop`"]]);
   expect(invalidated).toEqual(["c.1/shop"]);
+  expect(forgotten).toEqual([]);
 });
 
+test("a Postgres drop or rename disconnects only that database's clients first", async () => {
+  engine = "postgres";
+  await service.databaseApply("c.1", { op: dropShop, confirmed: true });
+  await service.databaseApply("c.1", {
+    op: { kind: "rename", name: "shop", to: "store" },
+  });
+  await service.databaseApply("c.1", { op: createShop });
+  expect(forgotten).toEqual(["c.1/shop", "c.1/shop"]);
+  expect(ran).toHaveLength(3);
+});
 test("refuses database drops on a read-only connection", async () => {
   readOnly = true;
   await expect(service.databasePreview("c.1", { op: dropShop })).rejects.toMatchObject({

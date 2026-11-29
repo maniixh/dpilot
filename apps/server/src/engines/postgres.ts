@@ -119,6 +119,11 @@ export function createPostgresAdapter(
         };
       }),
 
+    closeDatabase: async (db) => {
+      const client = clients.get(db);
+      clients.delete(db);
+      await client?.close();
+    },
     close: async () => {
       const open = [...clients.values()];
       clients.clear();

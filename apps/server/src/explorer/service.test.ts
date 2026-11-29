@@ -277,3 +277,24 @@ test("test closes its adapter", async () => {
   expect(result).toMatchObject({ ok: true, info: { version: "8.4.3" } });
   expect(sql.closed).toHaveLength(1);
 });
+
+test("forgetDatabase closes only that database's clients and awaits its listeners", async () => {
+  addServer("orders");
+  for (const db of ["a", "b"]) {
+    await explorer.run("s.orders", (a) => a.objects(db, "public"));
+    await explorer.data("s.orders", (a) => a.completion(db, "public"));
+  }
+  const closing: string[] = [];
+  explorer.onForgetDatabase(async (target, db) => {
+    await Promise.resolve();
+    closing.push(`${target}/${db}`);
+  });
+  const forgotten: string[] = [];
+  explorer.onForget((id) => forgotten.push(id));
+  await explorer.forgetDatabase("s.orders", "a");
+  expect([...sql.closed].sort()).toEqual(["a", "a"]);
+  expect(closing).toEqual(["s.orders/a"]);
+  expect(forgotten).toEqual([]);
+  await explorer.run("s.orders", (a) => a.objects("b", "public"));
+  expect(sql.created.filter((db) => db === "b")).toHaveLength(2);
+});

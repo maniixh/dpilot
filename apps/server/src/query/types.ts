@@ -22,6 +22,8 @@ export interface QueryService {
   cancel(target: TargetId, runId: string): Promise<void>;
   closeTab(target: TargetId, tab: string): Promise<void>;
   closeTarget(target: TargetId): Promise<void>;
+  /** Closes the target's tabs that are on database, leaving its other tabs alone. */
+  closeDatabase(target: TargetId, database: string): Promise<void>;
   /** Closes every session; for server shutdown. */
   closeAll(): Promise<void>;
   /** Closes sessions that have been idle too long. */

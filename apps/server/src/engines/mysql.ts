@@ -109,6 +109,7 @@ export function createMysqlAdapter(
         };
       }),
 
+    closeDatabase: async () => {},
     close: async () => {
       const open = client;
       client = null;

@@ -127,6 +127,7 @@ export function createMysqlDataAdapter(
     },
     completion: async (sql, db): Promise<CompletionRow[]> =>
       parseRows(completionRow, await sql.query(COMPLETION_SQL, [db])),
+    closeDatabase: async () => {},
     close: async () => {
       const open = client;
       client = null;

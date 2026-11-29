@@ -34,5 +34,7 @@ export interface SchemaAdapter {
   run(db: string, statements: string[], atomic: boolean): Promise<ApplyResult>;
   /** Existing user-defined type names in `schema` (Postgres); empty elsewhere. */
   userTypes(db: string, schema: string | null): Promise<Set<string>>;
+  /** Closes the client bound to `db`, if any, leaving other databases' clients open. */
+  closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;
 }

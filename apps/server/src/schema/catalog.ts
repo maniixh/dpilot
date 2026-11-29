@@ -21,6 +21,7 @@ export async function guardedSchema<T>(
 /** One client per database: a session is bound to its database (always on Postgres). */
 export interface ClientCache {
   get(db: string): SqlClient;
+  closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -34,6 +35,11 @@ export function clientCache(config: ConnectionConfig, factory: SqlClientFactory)
         clients.set(db, client);
       }
       return client;
+    },
+    async closeDatabase(db) {
+      const client = clients.get(db);
+      clients.delete(db);
+      await client?.close();
     },
     async close() {
       const open = [...clients.values()];

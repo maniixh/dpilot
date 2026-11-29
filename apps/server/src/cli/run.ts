@@ -115,6 +115,7 @@ function run(options: RunCliOptions): number | null {
     now: Date.now,
   });
   explorer.onForget((target) => void query.closeTarget(target));
+  explorer.onForgetDatabase((target, db) => query.closeDatabase(target, db));
   setInterval(() => void query.sweep(), SESSION_SWEEP_MS).unref();
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, () => void query.closeAll().finally(() => process.exit(0)));

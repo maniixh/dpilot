@@ -53,6 +53,8 @@ export interface ExplorerAdapter {
   /** Postgres only; MySQL has no schemas below a database. */
   schemas(db: string): Promise<SchemaEntry[]>;
   objects(db: string, schema: string | null): Promise<ObjectGroups>;
+  /** Closes the client bound to db, if any, leaving other databases' clients open. */
+  closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -83,6 +85,8 @@ export interface DataAdapter {
   completion(db: string, schema: string | null): Promise<Record<string, string[]>>;
   /** Forgets cached table metadata for `db`, after its structure changed. */
   invalidate(db: string): void;
+  /** Closes the client bound to db, if any, leaving other databases' clients open. */
+  closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;
 }
 

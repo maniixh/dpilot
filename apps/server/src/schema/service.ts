@@ -37,7 +37,7 @@ export interface SchemaService {
   schemaApply(target: TargetId, db: string, request: SchemaOpRequest): Promise<ApplyResult>;
 }
 
-export type SchemaHost = Pick<Explorer, "schema" | "invalidate" | "forget" | "resolve">;
+export type SchemaHost = Pick<Explorer, "schema" | "invalidate" | "forgetDatabase" | "resolve">;
 
 const READ_ONLY_MESSAGE = "This connection is read-only, so its structure can't be changed.";
 
@@ -128,7 +128,7 @@ export function createSchemaService(host: SchemaHost): SchemaService {
   async function databasePreview(
     target: TargetId,
     request: DatabaseOpRequest,
-  ): Promise<{ preview: SchemaPreview; db: string }> {
+  ): Promise<{ preview: SchemaPreview; db: string; engine: EngineId }> {
     const { config } = await host.resolve(target);
     return change(target, async (adapter, engine) => {
       const db = maintenanceDatabase(engine, config.database);
@@ -139,7 +139,7 @@ export function createSchemaService(host: SchemaHost): SchemaService {
         await adapter.literalMode(db),
         { current: config.database, forceSupported: features.dropDatabaseForce },
       );
-      return { preview, db };
+      return { preview, db, engine };
     });
   }
 
@@ -214,11 +214,13 @@ export function createSchemaService(host: SchemaHost): SchemaService {
     databasePreview: async (target, request) => (await databasePreview(target, request)).preview,
 
     databaseApply: async (target, request) => {
-      const { preview, db } = await databasePreview(target, request);
+      const { preview, db, engine } = await databasePreview(target, request);
       if (preview.destructive && request.confirmed !== true) throw confirmationRequired(preview);
       const { kind } = request.op;
       // Postgres refuses to drop or rename a database that has open sessions, ours included.
-      if (kind === "drop" || kind === "rename") await host.forget(target);
+      if (engine === "postgres" && (kind === "drop" || kind === "rename")) {
+        await host.forgetDatabase(target, request.op.name);
+      }
       try {
         return await change(target, (adapter) => adapter.run(db, preview.statements, false));
       } finally {

@@ -940,7 +940,7 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         createSchemaService({
           schema: (_target, use) => use(adapter, { managed: true, readOnly }, fixture.engine),
           invalidate: () => {},
-          forget: () => adapter.close(),
+          forgetDatabase: (_target, db) => adapter.closeDatabase(db),
           resolve: async () => ({
             config: { ...config(), database: SCRATCH_DB },
             ctx: { managed: true, readOnly },

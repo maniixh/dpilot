@@ -285,6 +285,13 @@ export function createQueryService(deps: QueryServiceDeps): QueryService {
       await Promise.all(entries.map(dispose));
     },
 
+    async closeDatabase(target, database) {
+      const entries = [...tabs.values()].filter(
+        (entry) => entry.target === target && entry.database === database,
+      );
+      await Promise.all(entries.map(dispose));
+    },
+
     async closeAll() {
       await Promise.all([...tabs.values()].map(dispose));
     },

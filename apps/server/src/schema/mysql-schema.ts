@@ -531,6 +531,7 @@ export function createMysqlSchemaAdapter(
     run: (db, statements, atomic) =>
       runStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: async () => new Set(),
+    closeDatabase: (db) => clients.closeDatabase(db),
     close: () => clients.close(),
   };
 }

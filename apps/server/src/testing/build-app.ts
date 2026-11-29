@@ -82,6 +82,7 @@ export function buildTestApp(overrides: Partial<AppDeps> = {}) {
     now: () => 61_500,
   });
   explorer.onForget((target) => void query.closeTarget(target));
+  explorer.onForgetDatabase((target, db) => query.closeDatabase(target, db));
   const deps: AppDeps = {
     token: TEST_TOKEN,
     version: "0.1.0",

@@ -135,6 +135,11 @@ export function createPostgresDataAdapter(
     },
     completion: async (sql, _db, schema): Promise<CompletionRow[]> =>
       parseRows(completionRow, await sql.query(COMPLETION_SQL, [schema ?? "public"])),
+    closeDatabase: async (db) => {
+      const client = clients.get(db);
+      clients.delete(db);
+      await client?.close();
+    },
     close: async () => {
       const open = [...clients.values()];
       clients.clear();

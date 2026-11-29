@@ -53,6 +53,7 @@ export interface DataCatalog {
   /** `ref` is already resolved; null when the table does not exist. */
   describe(client: SqlClient, db: string, ref: TableRef): Promise<CatalogTable | null>;
   completion(client: SqlClient, db: string, schema: string | null): Promise<CompletionRow[]>;
+  closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -288,6 +289,7 @@ export function buildDataAdapter(
       }
     },
 
+    closeDatabase: (db) => catalog.closeDatabase(db),
     close: () => catalog.close(),
   };
 }

@@ -296,6 +296,17 @@ describe("QueryService", () => {
     expect(opened[0]?.session.closed).toBe(true);
   });
 
+  test("closeDatabase disposes only that database's tabs on the target", async () => {
+    const { service, opened } = setup();
+    const other = "22222222-2222-4222-8222-222222222222";
+    const third = "33333333-3333-4333-8333-333333333333";
+    await service.run(TARGET, request("SELECT 1", { database: "a" }));
+    await service.run(TARGET, request("SELECT 1", { tab: other, database: "b" }));
+    await service.run("c.two", request("SELECT 1", { tab: third, database: "a" }));
+    await service.closeDatabase(TARGET, "a");
+    expect(opened.map((o) => o.session.closed)).toEqual([true, false, false]);
+  });
+
   test("closes a tab, a target and everything", async () => {
     const { service, opened } = setup();
     const other = "22222222-2222-4222-8222-222222222222";
