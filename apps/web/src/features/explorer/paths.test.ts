@@ -86,6 +86,7 @@ describe("explorer paths", () => {
     );
     expect(parseTableTab("?tab=structure")).toBe("structure");
     expect(parseTableTab("?tab=foreign-keys")).toBe("foreign-keys");
+    expect(parseTableTab("?tab=triggers")).toBe("triggers");
     expect(tableHref("s.app", "shop", null, "orders", "indexes")).toBe(
       "/c/s.app/db/shop/table/orders?tab=indexes",
     );

@@ -6,7 +6,14 @@ export function databaseHref(target: string, db: string): string {
   return `${targetHref(target)}/db/${encodeURIComponent(db)}`;
 }
 
-export const TABLE_TABS = ["data", "structure", "indexes", "foreign-keys", "ddl"] as const;
+export const TABLE_TABS = [
+  "data",
+  "structure",
+  "indexes",
+  "foreign-keys",
+  "triggers",
+  "ddl",
+] as const;
 export type TableTab = (typeof TABLE_TABS)[number];
 
 /** Reads `?tab=` from a search string; Data is the default for anything else. */

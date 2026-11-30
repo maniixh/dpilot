@@ -6,6 +6,7 @@ const LABELS: Record<TableTab, string> = {
   structure: "Structure",
   indexes: "Indexes",
   "foreign-keys": "Foreign keys",
+  triggers: "Triggers",
   ddl: "DDL",
 };
 

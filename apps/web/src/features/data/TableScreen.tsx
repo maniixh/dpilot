@@ -23,6 +23,7 @@ import { IndexesTab } from "../schema/IndexesTab.tsx";
 import { StructureTab } from "../schema/StructureTab.tsx";
 import { TableActions } from "../schema/TableActions.tsx";
 import { PANEL_ID, TableTabs, tabId } from "../schema/TableTabs.tsx";
+import { TriggersTab } from "../schema/TriggersTab.tsx";
 import { useTableDesigner } from "../schema/use-table-designer.ts";
 import { AggregateBar } from "./AggregateBar.tsx";
 import { BlobCell } from "./BlobCell.tsx";
@@ -274,6 +275,14 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
           />
         ) : showTabs && tab === "foreign-keys" && dialect !== null ? (
           <ForeignKeysTab
+            designer={designer}
+            target={target}
+            db={db}
+            dialect={dialect}
+            readOnly={readOnly}
+          />
+        ) : showTabs && tab === "triggers" && dialect !== null ? (
+          <TriggersTab
             designer={designer}
             target={target}
             db={db}

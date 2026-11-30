@@ -132,7 +132,14 @@ export function StructureTab({ designer, target, db, dialect, readOnly }: Struct
       )}
 
       {triggers.length > 0 && (
-        <Section id="structure-triggers" title="Triggers">
+        <Section
+          id="structure-triggers"
+          title="Triggers"
+          link={tabLink(
+            "triggers",
+            readOnly ? "Open in the Triggers tab" : "Edit in the Triggers tab",
+          )}
+        >
           {triggers.map((trigger) => (
             <li key={trigger.name} className="font-mono text-sm">
               <span className="font-semibold">{trigger.name}</span>
