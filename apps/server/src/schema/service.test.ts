@@ -245,6 +245,22 @@ test("a new table needs a null version, and an existing one needs a version", as
   expect(preview.statements[0]).toContain("CREATE TABLE `notes`");
 });
 
+test("a MySQL draft cannot name another database through its schema", async () => {
+  const elsewhere = { schema: "mysql", table: "t" };
+  const created = newDraft(elsewhere, [column("id", "int")]);
+  await expect(
+    service.preview("c.1", "app", { draft: created, version: null }),
+  ).rejects.toMatchObject({ code: "invalid_request" });
+  await expect(
+    service.apply("c.1", "app", { draft: created, version: null, confirmed: true }),
+  ).rejects.toMatchObject({ code: "invalid_request" });
+  const moved = { ...draftOf(current), originalRef: elsewhere };
+  await expect(
+    service.preview("c.1", "app", { draft: moved, version: "v1" }),
+  ).rejects.toMatchObject({ code: "invalid_request" });
+  expect(ran).toEqual([]);
+});
+
 test("truncate and drop need confirmation; rename does not", async () => {
   await expect(
     service.tableApply("c.1", "app", { ref, op: { kind: "truncate" } }),

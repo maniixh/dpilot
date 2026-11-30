@@ -303,6 +303,7 @@ describe("draft-model", () => {
     const pg = blankDraft("postgres", "public");
     expect(pg.ref.schema).toBe("public");
     expect(pg.columns[0]).toMatchObject({ autoIncrement: "identity_by_default", nullable: false });
+    expect(blankDraft("mysql", "mysql").ref.schema).toBeNull();
   });
 
   test("validateDraft covers indexes and foreign keys, and edits on every tab count", () => {

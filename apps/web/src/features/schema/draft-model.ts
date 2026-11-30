@@ -398,7 +398,7 @@ export function blankDraft(dialect: Dialect, schema: string | null): TableDraft 
     autoIncrement: dialect === "mysql" ? "auto_increment" : "identity_by_default",
   };
   return {
-    ref: { schema, table: "" },
+    ref: { schema: dialect === "mysql" ? null : schema, table: "" },
     originalRef: null,
     comment: "",
     options: {

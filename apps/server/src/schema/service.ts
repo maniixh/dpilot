@@ -90,10 +90,14 @@ function confirmationRequired(preview: SchemaPreview): SchemaError {
 /** A new table has no version; an existing one must carry the version it was read at. */
 async function readOriginal(
   adapter: SchemaAdapter,
+  engine: EngineId,
   db: string,
   request: DesignPreviewRequest,
 ): Promise<TableDesign | null> {
   const { draft, version } = request;
+  if (engine !== "postgres" && (draft.ref.schema !== null || draft.originalRef?.schema)) {
+    throw new SchemaError("invalid_request", "A MySQL table belongs to the open database.");
+  }
   if (draft.originalRef === null) {
     if (version !== null) {
       throw new SchemaError("invalid_request", "A new table has no version.");
@@ -214,13 +218,13 @@ export function createSchemaService(host: SchemaHost): SchemaService {
 
     preview: (target, db, request) =>
       change(target, async (adapter, engine) => {
-        const original = await readOriginal(adapter, db, request);
+        const original = await readOriginal(adapter, engine, db, request);
         return buildDraftPreview(adapter, engine, db, original, request.draft);
       }),
 
     apply: (target, db, request) =>
       change(target, async (adapter, engine) => {
-        const original = await readOriginal(adapter, db, request);
+        const original = await readOriginal(adapter, engine, db, request);
         const preview = await buildDraftPreview(adapter, engine, db, original, request.draft);
         return execute(target, adapter, engine, db, preview, request.confirmed);
       }),
