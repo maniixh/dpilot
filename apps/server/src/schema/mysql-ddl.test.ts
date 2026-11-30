@@ -308,7 +308,7 @@ describe("mysql ddl", () => {
     const design = fixture();
     const draft = draftOf(design);
     draft.columns = draft.columns.filter((c) => c.name !== "c");
-    draft.columns[1] = { ...draft.columns[1]!, type: "bigint" };
+    draft.columns[1] = { ...draft.columns[1]!, type: "smallint" };
     const preview = build(design, draft);
     expect(preview.destructive).toBe(true);
     expect(preview.destructiveReasons).toHaveLength(2);
@@ -325,6 +325,22 @@ describe("mysql ddl", () => {
     expect(result.destructive).toBe(true);
     expect(result.destructiveReasons[0]).toContain("NOT NULL");
     expect(build(design, { ...draftOf(design), comment: "x" }).destructive).toBe(false);
+  });
+
+  test("widening a type is not destructive, narrowing is", () => {
+    const design = fixture();
+    design.columns[1] = column("user_id", "varchar(100)", { nullable: false });
+    design.foreignKeys = [];
+    design.indexes = [];
+    const retype = (type: string) => {
+      const draft = draftOf(design);
+      draft.columns[1] = { ...draft.columns[1]!, type };
+      return build(design, draft);
+    };
+    const widened = retype("varchar(200)");
+    expect(widened.statements).toHaveLength(1);
+    expect(widened.destructive).toBe(false);
+    expect(retype("varchar(50)").destructive).toBe(true);
   });
 
   test("warns about incoming FKs on a dropped column", () => {

@@ -16,6 +16,7 @@ import { qualified, quoteIdent } from "../engines/dialect.ts";
 import type { Change } from "./design-diff.ts";
 import { type LiteralMode, quoteLiteral } from "./literals.ts";
 import { parseType } from "./type-grammar.ts";
+import { isLosslessWidening } from "./type-widening.ts";
 import { SchemaError } from "./types.ts";
 
 export interface PostgresBuildContext {
@@ -319,7 +320,7 @@ function alterColumnClauses(
       const restored = defaultText(env, after.default, false);
       if (restored !== null) clauses.push(`ALTER COLUMN ${name} SET DEFAULT ${restored}`);
     }
-    if (has("type")) {
+    if (has("type") && !isLosslessWidening("postgres", before.type, after.type)) {
       plan.reasons.push(`Changes the type of column "${before.name}"`);
       if (using === "") {
         plan.warnings.push(

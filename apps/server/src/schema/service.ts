@@ -103,7 +103,14 @@ async function readOriginal(
   if (version === null) {
     throw new SchemaError("invalid_request", "An existing table needs the version it was read at.");
   }
-  return adapter.design(db, draft.originalRef);
+  const original = await adapter.design(db, draft.originalRef);
+  if (original.version !== version) {
+    throw new SchemaError(
+      "stale_design",
+      "The table changed since it was opened. Reload it, then make your changes again.",
+    );
+  }
+  return original;
 }
 
 /** MySQL tables live in the URL's database, so a ref's schema must never retarget the op. */
@@ -214,12 +221,6 @@ export function createSchemaService(host: SchemaHost): SchemaService {
     apply: (target, db, request) =>
       change(target, async (adapter, engine) => {
         const original = await readOriginal(adapter, db, request);
-        if (original !== null && original.version !== request.version) {
-          throw new SchemaError(
-            "stale_design",
-            "The table changed since it was opened. Reload it, then make your changes again.",
-          );
-        }
         const preview = await buildDraftPreview(adapter, engine, db, original, request.draft);
         return execute(target, adapter, engine, db, preview, request.confirmed);
       }),

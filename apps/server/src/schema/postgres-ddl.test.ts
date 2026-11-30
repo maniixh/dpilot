@@ -159,6 +159,21 @@ describe("postgres ddl builder", () => {
     expect(preview.warnings[0]).toContain("USING");
   });
 
+  test("widening a type is not destructive and needs no USING warning", () => {
+    const design = fixture();
+    design.columns[1] = column("c", "character varying(100)");
+    const widened = edit((draft) => {
+      column0(draft, "c").type = "varchar(200)";
+    }, design);
+    expect(widened.statements).toHaveLength(1);
+    expect(widened.destructive).toBe(false);
+    expect(widened.warnings).toEqual([]);
+    const narrowed = edit((draft) => {
+      column0(draft, "c").type = "varchar(50)";
+    }, design);
+    expect(narrowed.destructive).toBe(true);
+  });
+
   test("comments use COMMENT ON with quoted literals", () => {
     const preview = edit((draft) => {
       draft.comment = "it's";

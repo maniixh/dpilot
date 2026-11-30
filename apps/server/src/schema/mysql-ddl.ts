@@ -16,6 +16,7 @@ import { qualified, quoteIdent } from "../engines/dialect.ts";
 import type { Change } from "./design-diff.ts";
 import { hexLiteral, type LiteralMode, quoteLiteral } from "./literals.ts";
 import { parseType } from "./type-grammar.ts";
+import { isLosslessWidening } from "./type-widening.ts";
 import { SchemaError } from "./types.ts";
 
 export interface MysqlDdlContext {
@@ -265,7 +266,10 @@ function destructiveReason(change: Change): string | null {
 
 function alterReason(change: Extract<Change, { kind: "alter_column" }>): string | null {
   const name = change.after.name;
-  if (change.changed.includes("type")) return `Changing the type of "${name}" may lose data.`;
+  const retyped =
+    change.changed.includes("type") &&
+    !isLosslessWidening("mysql", change.before.type, change.after.type);
+  if (retyped) return `Changing the type of "${name}" may lose data.`;
   if (change.changed.includes("nullable") && !change.after.nullable) {
     return `Making "${name}" NOT NULL fails or changes rows that hold NULL.`;
   }

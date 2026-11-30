@@ -157,6 +157,14 @@ test("rejects apply when the version changed", async () => {
   expect(ran).toEqual([]);
 });
 
+test("rejects preview when the version changed", async () => {
+  const draft = dropBody();
+  current = designOf("v2");
+  await expect(service.preview("c.1", "app", { draft, version: "v1" })).rejects.toMatchObject({
+    code: "stale_design",
+  });
+});
+
 test("requires confirmation for destructive drafts, returning the statements", async () => {
   const draft = dropBody();
   const error = await service
