@@ -11,6 +11,8 @@ import { Link, useLocation } from "wouter";
 import { ApiError } from "../../api/client.ts";
 import { useConnections } from "../../api/connections.ts";
 import { useDatabases, useObjects, useSchemas, useTargets } from "../../api/explorer.ts";
+import { buttonClass } from "../../ui/button.ts";
+import { Modal } from "../../ui/Modal.tsx";
 import {
   type DatabaseAction,
   DatabaseOpFlow,
@@ -195,7 +197,31 @@ function TargetNode({
 function NewDatabase(props: { target: string; dialect: Dialect; onClose: () => void }) {
   const databases = useDatabases(props.target, true);
   const via = databases.data?.find((db) => db.browsable)?.name;
-  if (via === undefined) return null;
+  if (via === undefined) {
+    return (
+      <Modal title="New database" onClose={props.onClose}>
+        {(close) => (
+          <>
+            {databases.isPending ? (
+              <p role="status" className="mt-3 text-slate">
+                Loading the server's options…
+              </p>
+            ) : (
+              <p role="alert" className="mt-3 border-l-2 border-down pl-4">
+                {errorText(databases.error) ??
+                  "No database on this server can be opened to read its options."}
+              </p>
+            )}
+            <div className="mt-6 flex justify-end">
+              <button type="button" onClick={close} className={buttonClass.secondary}>
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
+    );
+  }
   return (
     <DatabaseOpFlow
       target={props.target}

@@ -1,5 +1,39 @@
 import { describe, expect, test } from "bun:test";
-import { confirmNameMatches, createDatabaseOp, schemaOpRedirect, scriptOf } from "./ops-model.ts";
+import {
+  confirmNameMatches,
+  createDatabaseOp,
+  schemaOpRedirect,
+  scriptOf,
+  tableOpRedirect,
+} from "./ops-model.ts";
+
+describe("tableOpRedirect", () => {
+  const open = { kind: "table", target: "c.1", db: "d", schema: "sales", table: "t" } as const;
+  const where = { target: "c.1", db: "d", ref: { schema: "sales", table: "t" } };
+  const rename = { kind: "rename", to: "u" } as const;
+
+  test("follows the open table through a rename or drop", () => {
+    expect(tableOpRedirect(open, "?tab=ddl", rename, where)).toBe(
+      "/c/c.1/db/d/schema/sales/table/u?tab=ddl",
+    );
+    expect(tableOpRedirect(open, "", { kind: "drop" }, where)).toBe("/c/c.1/db/d");
+  });
+
+  test("stays put when another table, db, target or page is open", () => {
+    expect(tableOpRedirect({ ...open, table: "other" }, "", rename, where)).toBeNull();
+    expect(tableOpRedirect({ ...open, schema: "x" }, "", { kind: "drop" }, where)).toBeNull();
+    expect(tableOpRedirect({ ...open, db: "x" }, "", rename, where)).toBeNull();
+    expect(tableOpRedirect({ ...open, target: "c.2" }, "", rename, where)).toBeNull();
+    expect(
+      tableOpRedirect({ kind: "database", target: "c.1", db: "d" }, "", rename, where),
+    ).toBeNull();
+    expect(tableOpRedirect(null, "", rename, where)).toBeNull();
+  });
+
+  test("a truncate never navigates", () => {
+    expect(tableOpRedirect(open, "", { kind: "truncate" }, where)).toBeNull();
+  });
+});
 
 describe("schemaOpRedirect", () => {
   const inside = { kind: "table", target: "c.1", db: "d", schema: "sales", table: "t" } as const;

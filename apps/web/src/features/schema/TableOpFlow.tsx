@@ -2,9 +2,10 @@ import type { TableOp, TableRef } from "@dpilot/shared";
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { useTableOp } from "../../api/schema.ts";
-import { databaseHref, tableHref } from "../explorer/paths.ts";
+import { parseExplorerPath } from "../explorer/paths.ts";
 import { leaveWithoutAsking } from "./LeaveGuard.tsx";
 import { useOpenInEditor } from "./open-in-editor.ts";
+import { tableOpRedirect } from "./ops-model.ts";
 import { DropDialog, RenameDialog } from "./PromptDialogs.tsx";
 import { ReviewFlow } from "./ReviewFlow.tsx";
 
@@ -49,14 +50,14 @@ export function TableOpFlow({
         onDone={() => {
           onClose();
           onApplied?.();
-          // The unsaved draft belongs to the table that just changed, so it isn't worth asking.
-          leaveWithoutAsking(() => {
-            if (op.kind === "rename") {
-              navigate(tableHref(target, db, tableRef.schema, op.to));
-            } else if (op.kind === "drop") {
-              navigate(databaseHref(target, db));
-            }
+          const here = window.location;
+          const to = tableOpRedirect(parseExplorerPath(here.pathname), here.search, op, {
+            target,
+            db,
+            ref: tableRef,
           });
+          // The unsaved draft belongs to the table that just changed, so it isn't worth asking.
+          if (to !== null) leaveWithoutAsking(() => navigate(to));
         }}
       />
     );

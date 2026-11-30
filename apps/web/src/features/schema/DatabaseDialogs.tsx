@@ -292,7 +292,7 @@ export function SchemaOpFlow(props: {
     <DropDialog
       title={`Drop ${schema}`}
       name={schema}
-      consequence="Dropping deletes the schema and everything in it. It can't be undone."
+      consequence="Dropping removes the schema. It must be empty, or the drop fails. It can't be undone."
       onCancel={onClose}
       onSubmit={() => setOp({ kind: "drop", name: schema, confirmName: schema })}
     />
