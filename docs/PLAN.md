@@ -286,6 +286,18 @@ covers MySQL, MariaDB and PostgreSQL. Read-only connections are a guard rail; a 
 database user is the real protection. Run results are capped at 10,000 rows and 100 outcomes
 (first 50 and last 50). Files up to 1 MB open in a new tab; larger files run directly.
 
+**M4 is done** ([design](superpowers/specs/2026-11-22-m4-schema-design.md)). Shipped: a table
+designer for MySQL, MariaDB and PostgreSQL with Structure, Indexes, Foreign keys, Triggers and
+DDL tabs; create, rename, truncate and drop tables; columns, primary keys, checks, indexes
+(including full-text), foreign keys and triggers; create and drop databases and PostgreSQL
+schemas; and a preview of the exact statements before anything runs, with destructive changes
+confirmed, stale drafts refused and failures explained. Deviations: SQLite is still deferred.
+Anything Dpilot can't restate exactly (for example a MariaDB column with a named column-level
+`CHECK`, or a PostgreSQL trigger whose function Dpilot didn't create) is read-only with a
+reason. MySQL triggers can't be changed in place, so an edit is a drop then a create.
+Partitioning, tablespaces and inheritance are out of scope. Triggers show no enabled/disabled
+state.
+
 ## 11. Testing Strategy
 
 - **Unit (`bun test`):** DDL builders per dialect, identifier quoting, filter→SQL compilation, catalog logic.
