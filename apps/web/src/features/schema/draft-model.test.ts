@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { ColumnDesign, SchemaFeatures, TableDesign } from "@dpilot/shared";
+import type { ColumnDesign, DraftIndex, SchemaFeatures, TableDesign } from "@dpilot/shared";
 import {
   addColumn,
+  addForeignKey,
+  addIndex,
   blankDraft,
   changeCount,
   columnLock,
@@ -18,6 +20,7 @@ import {
   setPrimaryKey,
   togglePrimaryKey,
   updateColumn,
+  updateIndex,
   validateDraft,
 } from "./draft-model.ts";
 
@@ -301,4 +304,41 @@ describe("draft-model", () => {
     expect(pg.ref.schema).toBe("public");
     expect(pg.columns[0]).toMatchObject({ autoIncrement: "identity_by_default", nullable: false });
   });
+
+  test("validateDraft covers indexes and foreign keys, and edits on every tab count", () => {
+    const loaded = draftFromDesign(design);
+    const withIndex = addIndex(loaded, {
+      ...newDraftIndexFor("dup"),
+      parts: [
+        { column: "total", direction: "asc", length: null },
+        { column: "total", direction: "desc", length: null },
+      ],
+    });
+    expect(validateDraft(withIndex, features).join(" ")).toContain("more than once");
+    const withFk = addForeignKey(withIndex, {
+      name: "fk_1",
+      columns: ["id", "total"],
+      refSchema: null,
+      refTable: "p",
+      refColumns: ["id"],
+      onDelete: "cascade",
+      onUpdate: "no_action",
+      originalName: null,
+    });
+    expect(validateDraft(withFk, features).join(" ")).toContain("2 columns but 1 referenced");
+    const edited = updateIndex(updateColumn(withFk, 1, { type: "bigint" }), 0, { unique: true });
+    expect(changeCount(design, edited)).toBe(4);
+  });
 });
+
+function newDraftIndexFor(name: string): DraftIndex {
+  return {
+    name,
+    unique: false,
+    method: "btree",
+    parts: [],
+    predicate: null,
+    fulltextConfig: null,
+    originalName: null,
+  };
+}

@@ -13,6 +13,7 @@ import type {
   TableDesign,
   TableDraft,
 } from "@dpilot/shared";
+import { fkColumnsMatch, indexProblems } from "./key-model.ts";
 
 /** The design's `editable` and `reason` describe the server's rules, not part of the draft. */
 function withoutFlags<T extends { editable: boolean; reason: string | null }>(
@@ -178,6 +179,8 @@ export function validateDraft(draft: TableDraft, features: SchemaFeatures): stri
     problems.push("This server version can't change column order.");
   }
   problems.push(...missingColumnProblems(draft));
+  problems.push(...draft.indexes.flatMap(indexProblems));
+  problems.push(...draft.foreignKeys.flatMap(fkColumnsMatch));
   return problems;
 }
 
@@ -185,7 +188,7 @@ function missingColumnProblems(draft: TableDraft): string[] {
   const known = new Set(draft.columns.map((column) => column.name));
   const problems: string[] = [];
   const check = (label: string, used: readonly string[]) => {
-    for (const name of used.filter((column) => !known.has(column))) {
+    for (const name of used.filter((column) => column !== "" && !known.has(column))) {
       problems.push(`${label} uses the missing column "${name}".`);
     }
   };
@@ -351,6 +354,18 @@ export function columnStatus(design: TableDesign | null, column: DraftColumn): C
       : design.columns.find((candidate) => candidate.name === column.originalName);
   if (original === undefined) return "new";
   return same(column, columnOf(original)) ? "unchanged" : "changed";
+}
+
+export function indexStatus(design: TableDesign | null, index: DraftIndex): ColumnStatus {
+  const original = design?.indexes.find((candidate) => candidate.name === index.originalName);
+  if (original === undefined) return "new";
+  return same(index, indexOf(original)) ? "unchanged" : "changed";
+}
+
+export function foreignKeyStatus(design: TableDesign | null, fk: DraftForeignKey): ColumnStatus {
+  const original = design?.foreignKeys.find((candidate) => candidate.name === fk.originalName);
+  if (original === undefined) return "new";
+  return same(fk, foreignKeyOf(original)) ? "unchanged" : "changed";
 }
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;

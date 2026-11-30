@@ -1,6 +1,7 @@
 import type { SchemaOptions, TableDesign, TableDraft } from "@dpilot/shared";
 import { cellInputClass } from "../../ui/form.tsx";
 import { addCheck, removeCheck, rowKeys, updateCheck } from "./draft-model.ts";
+import { addButtonClass, removeButtonClass } from "./editor-styles.ts";
 
 interface ChecksEditorProps {
   draft: TableDraft;
@@ -8,9 +9,6 @@ interface ChecksEditorProps {
   features: SchemaOptions["features"];
   onEdit: (change: (draft: TableDraft) => TableDraft) => void;
 }
-
-const remove =
-  "rounded-sm px-2 py-1 text-sm font-medium text-slate underline-offset-4 hover:text-down hover:underline";
 
 function nextName(draft: TableDraft): string {
   const used = new Set(draft.checks.map((check) => check.name));
@@ -70,7 +68,7 @@ export function ChecksEditor({ draft, base, features, onEdit }: ChecksEditorProp
                     type="button"
                     aria-label={`Remove check ${check.name || index + 1}`}
                     onClick={() => onEdit((d) => removeCheck(d, index))}
-                    className={remove}
+                    className={removeButtonClass}
                   >
                     Remove
                   </button>
@@ -84,7 +82,7 @@ export function ChecksEditor({ draft, base, features, onEdit }: ChecksEditorProp
                     type="button"
                     aria-label={`Remove check ${check.name}`}
                     onClick={() => onEdit((d) => removeCheck(d, index))}
-                    className={remove}
+                    className={removeButtonClass}
                   >
                     Remove
                   </button>
@@ -103,7 +101,7 @@ export function ChecksEditor({ draft, base, features, onEdit }: ChecksEditorProp
           onClick={() =>
             onEdit((d) => addCheck(d, { name: nextName(d), expression: "", originalName: null }))
           }
-          className="rounded-md border border-ink/30 px-3 py-1.5 text-sm font-medium hover:border-ink hover:bg-white/50 disabled:cursor-not-allowed disabled:opacity-60"
+          className={addButtonClass}
         >
           Add check
         </button>

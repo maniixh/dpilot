@@ -85,6 +85,10 @@ describe("explorer paths", () => {
       "/c/s.app/db/shop/table/orders",
     );
     expect(parseTableTab("?tab=structure")).toBe("structure");
+    expect(parseTableTab("?tab=foreign-keys")).toBe("foreign-keys");
+    expect(tableHref("s.app", "shop", null, "orders", "indexes")).toBe(
+      "/c/s.app/db/shop/table/orders?tab=indexes",
+    );
     expect(parseTableTab("tab=nope")).toBe("data");
     expect(parseTableTab("")).toBe("data");
   });

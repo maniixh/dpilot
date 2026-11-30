@@ -1,7 +1,13 @@
 import { useLocation } from "wouter";
 import { TABLE_TABS, type TableTab, tableHref } from "../explorer/paths.ts";
 
-const LABELS: Record<TableTab, string> = { data: "Data", structure: "Structure", ddl: "DDL" };
+const LABELS: Record<TableTab, string> = {
+  data: "Data",
+  structure: "Structure",
+  indexes: "Indexes",
+  "foreign-keys": "Foreign keys",
+  ddl: "DDL",
+};
 
 export const tabId = (tab: TableTab) => `table-tab-${tab}`;
 export const PANEL_ID = "table-tabpanel";

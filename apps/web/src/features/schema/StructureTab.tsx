@@ -1,6 +1,9 @@
 import type { Dialect } from "@dpilot/shared";
 import type { ReactNode } from "react";
+import { Link } from "wouter";
 import { useSchemaOptions } from "../../api/schema.ts";
+import { buttonClass } from "../../ui/button.ts";
+import { type TableTab, tableHref } from "../explorer/paths.ts";
 import { ErrorLine } from "../explorer/ServerOverview.tsx";
 import { DraftEditor } from "./DraftEditor.tsx";
 import { describeAction, describeIndexPart } from "./present.ts";
@@ -15,12 +18,29 @@ interface StructureTabProps {
   readOnly: boolean;
 }
 
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+function Section({
+  id,
+  title,
+  link,
+  children,
+}: {
+  id: string;
+  title: string;
+  link?: { href: string; label: string };
+  children: ReactNode;
+}) {
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3">
-      <h2 id={id} className="border-b border-rule pb-2 text-lg font-semibold">
-        {title}
-      </h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-rule pb-2">
+        <h2 id={id} className="text-lg font-semibold">
+          {title}
+        </h2>
+        {link !== undefined && (
+          <Link href={link.href} className={buttonClass.quiet}>
+            {link.label}
+          </Link>
+        )}
+      </div>
       <ul className="flex flex-col gap-2">{children}</ul>
     </section>
   );
@@ -45,6 +65,10 @@ export function StructureTab({ designer, target, db, dialect, readOnly }: Struct
     );
   }
   const { indexes, foreignKeys, incomingForeignKeys, triggers } = base;
+  const tabLink = (tab: TableTab, label: string) => ({
+    href: tableHref(target, db, base.ref.schema, base.ref.table, tab),
+    label,
+  });
 
   return (
     <div className="flex flex-col gap-8">
@@ -59,7 +83,11 @@ export function StructureTab({ designer, target, db, dialect, readOnly }: Struct
       </fieldset>
 
       {indexes.length > 0 && (
-        <Section id="structure-indexes" title="Indexes">
+        <Section
+          id="structure-indexes"
+          title="Indexes"
+          link={tabLink("indexes", "Edit in the Indexes tab")}
+        >
           {indexes.map((index) => (
             <li key={index.name} className="font-mono text-sm">
               <span className="font-semibold">{index.name}</span>
@@ -72,7 +100,11 @@ export function StructureTab({ designer, target, db, dialect, readOnly }: Struct
       )}
 
       {foreignKeys.length > 0 && (
-        <Section id="structure-fks" title="Foreign keys">
+        <Section
+          id="structure-fks"
+          title="Foreign keys"
+          link={tabLink("foreign-keys", "Edit in the Foreign keys tab")}
+        >
           {foreignKeys.map((fk) => (
             <li key={fk.name} className="font-mono text-sm">
               <span className="font-semibold">{fk.name}</span>
@@ -85,7 +117,11 @@ export function StructureTab({ designer, target, db, dialect, readOnly }: Struct
       )}
 
       {incomingForeignKeys.length > 0 && (
-        <Section id="structure-referenced" title="Referenced by">
+        <Section
+          id="structure-referenced"
+          title="Referenced by"
+          link={tabLink("foreign-keys", "Open in the Foreign keys tab")}
+        >
           {incomingForeignKeys.map((fk) => (
             <li key={`${fk.fromSchema}.${fk.fromTable}.${fk.name}`} className="font-mono text-sm">
               <span className="font-semibold">{fk.fromTable}</span>

@@ -18,6 +18,8 @@ import { databaseHref, parseTableTab } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import { DdlTab } from "../schema/DdlTab.tsx";
 import { DraftBar } from "../schema/DraftBar.tsx";
+import { ForeignKeysTab } from "../schema/ForeignKeysTab.tsx";
+import { IndexesTab } from "../schema/IndexesTab.tsx";
 import { StructureTab } from "../schema/StructureTab.tsx";
 import { TableActions } from "../schema/TableActions.tsx";
 import { PANEL_ID, TableTabs, tabId } from "../schema/TableTabs.tsx";
@@ -256,6 +258,22 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
       >
         {showTabs && tab === "structure" && dialect !== null ? (
           <StructureTab
+            designer={designer}
+            target={target}
+            db={db}
+            dialect={dialect}
+            readOnly={readOnly}
+          />
+        ) : showTabs && tab === "indexes" && dialect !== null ? (
+          <IndexesTab
+            designer={designer}
+            target={target}
+            db={db}
+            dialect={dialect}
+            readOnly={readOnly}
+          />
+        ) : showTabs && tab === "foreign-keys" && dialect !== null ? (
+          <ForeignKeysTab
             designer={designer}
             target={target}
             db={db}
