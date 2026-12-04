@@ -131,7 +131,7 @@ shape (below) and shows the preview.
   - foreign keys (name, columns, referenced schema/table/columns, on delete/update);
   - indexes (name, columns, unique), and table comments;
   - a `version` (hash) so the diagram and print can say "changed since opened" on refetch.
-  It uses a fixed number of catalog queries per database, never one per table.
+    It uses a fixed number of catalog queries per database, never one per table.
 - **Nodes:** one per table: a header with the name, then columns with a key marker for
   primary key columns and an arrow marker for FK columns. Views appear only when "Show views"
   is ticked (off by default), with a distinct header style and no edges. A node lists up to
@@ -232,8 +232,8 @@ shape (below) and shows the preview.
   the identical text and runs it.
 - **Statements built:**
   - MySQL procedure: `CALL db.proc(lit, …, @dpilot_out_1, …)`, then
-    `SELECT @dpilot_out_1 AS \`name\`, …` when there are OUT/INOUT parameters (INOUT ones
-    are first set with `SET @dpilot_out_n = lit`).
+    `SELECT @dpilot_out_1 AS \`name\`, …`when there are OUT/INOUT parameters (INOUT ones
+    are first set with`SET @dpilot_out_n = lit`).
   - MySQL function: `SELECT db.fn(lit, …) AS \`result\``.
   - PostgreSQL function: `SELECT * FROM schema.fn(…)` for set-returning and `TABLE`/OUT
     functions, otherwise `SELECT schema.fn(…) AS result`.

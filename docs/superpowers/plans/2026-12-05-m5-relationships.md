@@ -249,7 +249,7 @@ the diagram thresholds, the print content and the limits, none of which this pla
   - `quotes values with quotes, backslashes and semicolons in every mode`: `it's \ ok; --`
     under both MySQL modes and both PostgreSQL modes, with the expected text from M4's
     literal tests.
-  - `quotes identifiers with backticks and double quotes`: names `` a`b `` and `a"b`.
+  - `quotes identifiers with backticks and double quotes`: names ``a`b`` and `a"b`.
   - `refuses a value count mismatch` and `refuses default on MySQL`.
   - `buildRefresh` with and without `CONCURRENTLY`.
 - [ ] **Step 2:** Run the tests. Expected: FAIL.
