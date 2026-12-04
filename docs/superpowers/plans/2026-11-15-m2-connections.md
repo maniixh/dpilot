@@ -1,6 +1,8 @@
 # M2 Connections & Explorer Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Status: ✅ Complete.** Every task below is implemented, reviewed and merged to `dev` (M2).
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Saved connections (with encrypted passwords and TLS) plus Dpilot's own servers, browsable in a sidebar tree down to tables, with server info and variables.
 
@@ -60,7 +62,7 @@
   - `type TargetErrorCode = "target_not_found" | "target_unavailable" | "password_lost" | "auth_failed" | "unreachable" | "tls_failed" | "timeout" | "query_failed"`
   - `type TestResult = { ok: true; info: ServerInfo } | { ok: false; code: TargetErrorCode; message: string }`
 
-- [ ] **Step 1: Write the failing tests** in `connections.test.ts`:
+- [x] **Step 1: Write the failing tests** in `connections.test.ts`:
 
 ```ts
 const valid = {
@@ -102,10 +104,10 @@ test.each([
 ])("parseTargetId(%p)", (id, expected) => expect(parseTargetId(id)).toEqual(expected));
 ```
 
-- [ ] **Step 2: Run** `bun test packages/shared/src/connections.test.ts` — Expected: FAIL (module not found).
-- [ ] **Step 3: Implement** `connections.ts` with the exports above; re-export from `index.ts`.
-- [ ] **Step 4: Run** the test and `bunx tsc --noEmit` in `packages/shared` — Expected: PASS, no type errors.
-- [ ] **Step 5: Commit** `feat(shared): connection and explorer contracts`.
+- [x] **Step 2: Run** `bun test packages/shared/src/connections.test.ts` — Expected: FAIL (module not found).
+- [x] **Step 3: Implement** `connections.ts` with the exports above; re-export from `index.ts`.
+- [x] **Step 4: Run** the test and `bunx tsc --noEmit` in `packages/shared` — Expected: PASS, no type errors.
+- [x] **Step 5: Commit** `feat(shared): connection and explorer contracts`.
 
 ---
 
@@ -122,11 +124,11 @@ test.each([
   - `meta (key TEXT PRIMARY KEY, value BLOB NOT NULL)`
   - `connections (id TEXT PRIMARY KEY, label TEXT NOT NULL UNIQUE, engine TEXT NOT NULL CHECK (engine IN ('mysql','mariadb','postgres')), host TEXT NOT NULL, port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535), username TEXT NOT NULL, password_cipher BLOB, password_iv BLOB, password_lost INTEGER NOT NULL DEFAULT 0 CHECK (password_lost IN (0, 1)), database TEXT, tls_mode TEXT NOT NULL CHECK (tls_mode IN ('off','require','verify')), tls_ca TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, CHECK ((password_cipher IS NULL) = (password_iv IS NULL)))`
 
-- [ ] **Step 1: Write failing tests**: `"migrates a new store to the latest version"` (`user_version` equals `MIGRATIONS.length`; both tables in `sqlite_master`); `"migrating twice is a no-op"`; `"keeps data across reopen"` (temp dir via `mkdtempSync`, insert, reopen, row present); `"rejects an unknown engine"` (insert engine `'oracle'` throws).
-- [ ] **Step 2: Run** `bun test apps/server/src/store/database.test.ts` — Expected: FAIL.
-- [ ] **Step 3: Implement** `database.ts`.
-- [ ] **Step 4: Run** — Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): local store with migrations`.
+- [x] **Step 1: Write failing tests**: `"migrates a new store to the latest version"` (`user_version` equals `MIGRATIONS.length`; both tables in `sqlite_master`); `"migrating twice is a no-op"`; `"keeps data across reopen"` (temp dir via `mkdtempSync`, insert, reopen, row present); `"rejects an unknown engine"` (insert engine `'oracle'` throws).
+- [x] **Step 2: Run** `bun test apps/server/src/store/database.test.ts` — Expected: FAIL.
+- [x] **Step 3: Implement** `database.ts`.
+- [x] **Step 4: Run** — Expected: PASS.
+- [x] **Step 5: Commit** `feat(server): local store with migrations`.
 
 ---
 
@@ -142,11 +144,11 @@ test.each([
 - `createSecretBox(key: Uint8Array): Promise<SecretBox>` — AES-256-GCM via `crypto.subtle`, fresh 12-byte IV per `seal`; `open` throws `SecretBoxError` on any decrypt failure; throws `RangeError` unless the key is 32 bytes.
 - `fileKeyStore(path: string): KeyStore` — `read` returns null when absent, throws when present but not 32 bytes; `create` makes the parent dir and writes 32 random bytes with flag `"wx"` and mode `0o600` (throws if the file exists).
 
-- [ ] **Step 1: Write failing tests**: `"round-trips a password"`, `"uses a fresh IV each time"`, `"rejects a tampered cipher"` (flip a byte → `SecretBoxError`), `"rejects a different key"`, `"rejects a short key"`; key file: `"returns null when there is no key"`, `"creates a 32-byte key"`, `"never overwrites an existing key file"` (second `create()` throws, bytes unchanged), `"rejects a corrupt key file"` (10-byte file → throws).
-- [ ] **Step 2: Run** `bun test apps/server/src/store` — Expected: FAIL.
-- [ ] **Step 3: Implement** both modules.
-- [ ] **Step 4: Run** — Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): encrypt saved passwords with a local key`.
+- [x] **Step 1: Write failing tests**: `"round-trips a password"`, `"uses a fresh IV each time"`, `"rejects a tampered cipher"` (flip a byte → `SecretBoxError`), `"rejects a different key"`, `"rejects a short key"`; key file: `"returns null when there is no key"`, `"creates a 32-byte key"`, `"never overwrites an existing key file"` (second `create()` throws, bytes unchanged), `"rejects a corrupt key file"` (10-byte file → throws).
+- [x] **Step 2: Run** `bun test apps/server/src/store` — Expected: FAIL.
+- [x] **Step 3: Implement** both modules.
+- [x] **Step 4: Run** — Expected: PASS.
+- [x] **Step 5: Commit** `feat(server): encrypt saved passwords with a local key`.
 
 ---
 
@@ -176,7 +178,7 @@ Behaviour (spec "Secrets"):
 - `update` and `remove` call `onChanged(id)` after the write.
 - Rows read back go through a Zod row schema; an invalid row is skipped in `list` with `console.warn` naming its id only.
 
-- [ ] **Step 1: Write failing tests** (in-memory store; in-memory `KeyStore` fake recording `create` calls):
+- [x] **Step 1: Write failing tests** (in-memory store; in-memory `KeyStore` fake recording `create` calls):
 
 ```ts
 test("creates and lists without exposing the password", async () => {
@@ -195,10 +197,10 @@ test("rejects keeping the password when the host changes", async () => {
 
 Plus: `"stores the password encrypted"` (raw `password_cipher` bytes don't contain the UTF-8 of `s3cret`), `"keeps the password when a patch omits it"`, `"clears the password when a patch sends null"`, `"allows a host change with a new password"`, `"rejects a duplicate label"` (`label_taken`), `"flags passwords as lost when the key is missing"` (new service over the same db with an empty `KeyStore` → `list()` `passwordLost: true`; `resolve` rejects `password_lost`), `"does not touch a key that fails the check"` (different 32-byte key → saving a password rejects `key_mismatch`; `create` not called), `"creates a new key when none exists and marks old passwords lost"`, `"re-entering a lost password clears the flag"`, `"notifies on update and remove"`, `"draft without id returns the input as config"`.
 
-- [ ] **Step 2: Run** `bun test apps/server/src/connections` — Expected: FAIL.
-- [ ] **Step 3: Implement** `types.ts` and `service.ts`.
-- [ ] **Step 4: Run** — Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): saved connection service`.
+- [x] **Step 2: Run** `bun test apps/server/src/connections` — Expected: FAIL.
+- [x] **Step 3: Implement** `types.ts` and `service.ts`.
+- [x] **Step 4: Run** — Expected: PASS.
+- [x] **Step 5: Commit** `feat(server): saved connection service`.
 
 ---
 
@@ -234,14 +236,14 @@ Adapter rules (spec "Engine adapters"; parse driver rows with Zod; wrap every ca
 - Postgres: one client per database, created lazily (`config.database ?? "postgres"` for server-level queries); `close` closes all. `info` from `current_setting('server_version')`, `current_user`, `EXTRACT(EPOCH FROM now() - pg_postmaster_start_time())::bigint` (coerced to number), `current_setting('server_encoding')`, `current_setting('TimeZone')`. `variables` from `pg_settings` (value = `setting` + `" " + unit` when a unit exists; description = `short_desc`). `databases`: every `pg_database` row; `browsable = datallowconn AND has_database_privilege(datname, 'CONNECT')`; system = `template0`, `template1`, and `postgres` unless `config.database === "postgres"`. `schemas(db)` from `pg_namespace` excluding `pg_catalog`, `information_schema`, `pg_toast`, `pg_temp_%`, `pg_toast_temp_%`. `objects(db, schema ?? "public")`: `pg_class` relkind `r`/`p` → tables, `v`/`m` → views; `pg_proc` prokind `f` → functions, `p` → procedures; schema as `$1`.
 - Both: when the database listing fails with `isPermissionDenied` and `config.database` is set, return `[{ name: config.database, system: false, browsable: true }]`; otherwise rethrow the classified error.
 
-- [ ] **Step 1: Write failing tests**:
+- [x] **Step 1: Write failing tests**:
   - `errors.test.ts` table: `{ code: "ERR_POSTGRES_SERVER_ERROR", errno: "28P01" }` → `auth_failed`; `{ code: "ERR_MYSQL_SERVER_ERROR", errno: 1045 }` → `auth_failed`; `{ code: "ECONNREFUSED" }` → `unreachable`; `{ code: "ERR_POSTGRES_CONNECTION_TIMEOUT" }` → `timeout`; `{ code: "ERR_POSTGRES_TLS_NOT_AVAILABLE" }` → `tls_failed`; `new Error("boom")` → `query_failed` "boom". Plus `"adds the Dpilot server hint to auth failures"` (message contains "the password the server was created with").
   - `mysql.test.ts`: `"marks system databases"` (`app`, `mysql`, `sys` → only `app` non-system), `"groups tables, views and routines"`, `"passes the database only as a parameter"` (db ``we`ird"db`` → last call's `params` equal `[that name]`; `text` doesn't contain it), `"falls back to the default database when listing is denied"`, `"classifies driver errors"` (`{ errno: 1045 }` → rejects with code `auth_failed`).
   - `postgres.test.ts`: `"treats postgres as system only when it isn't the default"`, `"marks databases that refuse connections as not browsable"`, `"excludes system schemas in the query"` (text contains `pg_toast` and `pg_temp`), `"opens one client per database and closes them all"`, `"formats variables with units"` (`"128"` + `"MB"` → `"128 MB"`), `"coerces uptime to a number"` (`"3600"` → `3600`).
-- [ ] **Step 2: Run** `bun test apps/server/src/engines` — Expected: FAIL.
-- [ ] **Step 3: Implement** the modules.
-- [ ] **Step 4: Run** the tests and `bunx tsc --noEmit` in `apps/server` — Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): MySQL, MariaDB and Postgres explorer adapters`.
+- [x] **Step 2: Run** `bun test apps/server/src/engines` — Expected: FAIL.
+- [x] **Step 3: Implement** the modules.
+- [x] **Step 4: Run** the tests and `bunx tsc --noEmit` in `apps/server` — Expected: PASS.
+- [x] **Step 5: Commit** `feat(server): MySQL, MariaDB and Postgres explorer adapters`.
 
 ---
 
@@ -264,11 +266,11 @@ Behaviour:
 - `test(request)`: `connections.draft(request)` (`ConnectionError` propagates), fresh uncached adapter, `info()`, always `close()`; `TargetError` → `{ ok: false, code, message }`.
 - `forget(target)`: close and evict.
 
-- [ ] **Step 1: Write failing tests** using `createInstanceService` + `FakeEngineApi` (as `testing/build-app.ts` does), a real `createConnectionService` over `openStore(":memory:")`, and `FakeSqlFactory`: `"lists Dpilot servers first, then saved connections"`, `"explains why a stopped server can't be browsed"`, `"lists saved connections when Docker is unavailable"`, `"reuses one adapter per target"` (factory called once across two `run`s), `"replaces the cached adapter when credentials change"` (recreate the fake container with a new password → old client closed, new one created), `"evicts the adapter after a connection failure"`, `"returns not found for an unknown target"`, `"test reports a failure as a result"` (`{ ok: false, code: "auth_failed" }`), `"test closes its adapter"`.
-- [ ] **Step 2: Run** `bun test apps/server/src/explorer` — Expected: FAIL.
-- [ ] **Step 3: Implement**.
-- [ ] **Step 4: Run** — Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): explorer targets and adapter cache`.
+- [x] **Step 1: Write failing tests** using `createInstanceService` + `FakeEngineApi` (as `testing/build-app.ts` does), a real `createConnectionService` over `openStore(":memory:")`, and `FakeSqlFactory`: `"lists Dpilot servers first, then saved connections"`, `"explains why a stopped server can't be browsed"`, `"lists saved connections when Docker is unavailable"`, `"reuses one adapter per target"` (factory called once across two `run`s), `"replaces the cached adapter when credentials change"` (recreate the fake container with a new password → old client closed, new one created), `"evicts the adapter after a connection failure"`, `"returns not found for an unknown target"`, `"test reports a failure as a result"` (`{ ok: false, code: "auth_failed" }`), `"test closes its adapter"`.
+- [x] **Step 2: Run** `bun test apps/server/src/explorer` — Expected: FAIL.
+- [x] **Step 3: Implement**.
+- [x] **Step 4: Run** — Expected: PASS.
+- [x] **Step 5: Commit** `feat(server): explorer targets and adapter cache`.
 
 ---
 
@@ -292,12 +294,12 @@ Behaviour:
 - `build-app.ts`: in-memory store, in-memory `KeyStore`, `FakeSqlFactory` (returned as `sql`), real connection service and explorer; `onChanged` wired to `explorer.forget`.
 - `run.ts`: `dataDir = join(homedir(), ".dpilot")`; `openStore(join(dataDir, "dpilot.db"))`; `fileKeyStore(join(dataDir, "key"))`; `createConnectionService({ db, keys, now: () => new Date(), randomId: () => crypto.randomUUID(), onChanged: (id) => void explorer.forget(\`c.${id}\`) })`with`explorer`created right after (the callback runs later, so the closure reference is safe);`createExplorer({ instances, connections, sql: bunSqlFactory })`.
 
-- [ ] **Step 1: Write failing tests** with `buildTestApp`: `"creates, reads, updates and deletes a connection"` (201/200/200/204, then 404), `"never returns the password"`, `"rejects an invalid body"` (400 `invalid_request`), `"rejects a duplicate label"` (409 `label_taken`), `"asks for the password when the host changes"` (PATCH `{ host }` → 400 `password_required`; POST `/connections/test` `{ id, host }` → 400), `"reports a failed test as ok false"` (fake throws `{ errno: 1045 }` → 200 `{ ok: false, code: "auth_failed" }`), `"lists targets"`, `"returns 404 for an unknown target id"` (`/api/c/x.bad/info`), `"returns 409 for a stopped server"`, `"maps unreachable to 502"`, `"lists databases for a saved connection"`, `"passes encoded database names through unchanged"` (GET `/api/c/<id>/db/${encodeURIComponent('we"ird db')}/objects` → fake recorded `params` contain `'we"ird db'`).
-- [ ] **Step 2: Run** `bun test apps/server/src/routes` — Expected: FAIL.
-- [ ] **Step 3: Implement** routes, `app.ts`, `build-app.ts`, `run.ts`.
-- [ ] **Step 4: Run** `bun test` and `bun run typecheck` — Expected: all pass, including the web typecheck (proves `app.ts` pulls in nothing Bun-only).
-- [ ] **Step 5: Smoke test**: `bun src/main.ts --port 7399 --no-open` in `apps/server`; create a Postgres Dpilot server with first database `app`; through the session helper `GET /api/targets` and `/api/c/s.<name>/databases`. Expected: the server listed as available; `app` non-system, `postgres` system. Stop the server process, remove the container and volume.
-- [ ] **Step 6: Commit** `feat(server): connections and explorer API`.
+- [x] **Step 1: Write failing tests** with `buildTestApp`: `"creates, reads, updates and deletes a connection"` (201/200/200/204, then 404), `"never returns the password"`, `"rejects an invalid body"` (400 `invalid_request`), `"rejects a duplicate label"` (409 `label_taken`), `"asks for the password when the host changes"` (PATCH `{ host }` → 400 `password_required`; POST `/connections/test` `{ id, host }` → 400), `"reports a failed test as ok false"` (fake throws `{ errno: 1045 }` → 200 `{ ok: false, code: "auth_failed" }`), `"lists targets"`, `"returns 404 for an unknown target id"` (`/api/c/x.bad/info`), `"returns 409 for a stopped server"`, `"maps unreachable to 502"`, `"lists databases for a saved connection"`, `"passes encoded database names through unchanged"` (GET `/api/c/<id>/db/${encodeURIComponent('we"ird db')}/objects` → fake recorded `params` contain `'we"ird db'`).
+- [x] **Step 2: Run** `bun test apps/server/src/routes` — Expected: FAIL.
+- [x] **Step 3: Implement** routes, `app.ts`, `build-app.ts`, `run.ts`.
+- [x] **Step 4: Run** `bun test` and `bun run typecheck` — Expected: all pass, including the web typecheck (proves `app.ts` pulls in nothing Bun-only).
+- [x] **Step 5: Smoke test**: `bun src/main.ts --port 7399 --no-open` in `apps/server`; create a Postgres Dpilot server with first database `app`; through the session helper `GET /api/targets` and `/api/c/s.<name>/databases`. Expected: the server listed as available; `app` non-system, `postgres` system. Stop the server process, remove the container and volume.
+- [x] **Step 6: Commit** `feat(server): connections and explorer API`.
 
 ---
 
@@ -312,12 +314,12 @@ Behaviour:
 
 - Consumes: the real Docker client, engine API and instance service (wired as in `run.ts`), `bunSqlFactory`, `createAdapter`.
 
-- [ ] **Step 1: Write the tests** inside `describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")`. `beforeAll` (timeout 600 000 ms) creates `it-mysql` (mysql 8.4), `it-mariadb` (mariadb 11.8) and `it-postgres` (postgres 17), each with database `app`, awaits `settled`, then creates one table, one view, one procedure and one function in `app` per engine through a `bunSqlFactory` client. `afterAll` removes all three with `removeVolume: true`. Per engine: `"<engine> separates app from the system databases"`, `"<engine> lists the table, view, procedure and function"` (Postgres in schema `public`), `"<engine> reports info"` (non-empty version, uptime > 0), `"<engine> reports variables"` (more than 100), `"<engine> classifies a wrong password as auth_failed"`. Plus `"classifies a closed port as unreachable"` (port of a just-stopped listener) and `"fails a require-TLS connection to a server without TLS as tls_failed"` (Postgres).
-- [ ] **Step 2: Run** `$env:DPILOT_INTEGRATION="1"; bun test apps/server/src/engines/integration.test.ts --timeout 600000` — Expected: PASS. If a classification test fails, record the real error's `code`/`errno`/`message` in the ledger, add it to `errors.test.ts` (RED), fix `classifyError` (GREEN), rerun.
-- [ ] **Step 3: Run** `bun test` without the variable — Expected: integration tests skipped, the rest pass.
-- [ ] **Step 4: Add the CI step** after "Test": name `Integration tests`, `if: runner.os == 'Linux'`, `env: { DPILOT_INTEGRATION: "1" }`, `run: bun test apps/server/src/engines/integration.test.ts --timeout 600000`. README Develop table row: `DPILOT_INTEGRATION=1 bun test apps/server/src/engines/integration.test.ts` — "Run the engine adapters against real database containers (needs Docker)".
-- [ ] **Step 5: Confirm cleanup**: `docker ps -a --filter label=dpilot.managed=true` lists no `dpilot-it-*`; `docker volume ls` lists no `dpilot_it-*`.
-- [ ] **Step 6: Commit** `test(server): explorer adapters against real servers`.
+- [x] **Step 1: Write the tests** inside `describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")`. `beforeAll` (timeout 600 000 ms) creates `it-mysql` (mysql 8.4), `it-mariadb` (mariadb 11.8) and `it-postgres` (postgres 17), each with database `app`, awaits `settled`, then creates one table, one view, one procedure and one function in `app` per engine through a `bunSqlFactory` client. `afterAll` removes all three with `removeVolume: true`. Per engine: `"<engine> separates app from the system databases"`, `"<engine> lists the table, view, procedure and function"` (Postgres in schema `public`), `"<engine> reports info"` (non-empty version, uptime > 0), `"<engine> reports variables"` (more than 100), `"<engine> classifies a wrong password as auth_failed"`. Plus `"classifies a closed port as unreachable"` (port of a just-stopped listener) and `"fails a require-TLS connection to a server without TLS as tls_failed"` (Postgres).
+- [x] **Step 2: Run** `$env:DPILOT_INTEGRATION="1"; bun test apps/server/src/engines/integration.test.ts --timeout 600000` — Expected: PASS. If a classification test fails, record the real error's `code`/`errno`/`message` in the ledger, add it to `errors.test.ts` (RED), fix `classifyError` (GREEN), rerun.
+- [x] **Step 3: Run** `bun test` without the variable — Expected: integration tests skipped, the rest pass.
+- [x] **Step 4: Add the CI step** after "Test": name `Integration tests`, `if: runner.os == 'Linux'`, `env: { DPILOT_INTEGRATION: "1" }`, `run: bun test apps/server/src/engines/integration.test.ts --timeout 600000`. README Develop table row: `DPILOT_INTEGRATION=1 bun test apps/server/src/engines/integration.test.ts` — "Run the engine adapters against real database containers (needs Docker)".
+- [x] **Step 5: Confirm cleanup**: `docker ps -a --filter label=dpilot.managed=true` lists no `dpilot-it-*`; `docker volume ls` lists no `dpilot_it-*`.
+- [x] **Step 6: Commit** `test(server): explorer adapters against real servers`.
 
 ---
 
@@ -338,12 +340,12 @@ Behaviour:
 - Sidebar (spec "Sidebar tree"): section "Dpilot servers" (or the unavailable message), section "Connections" with an "Add connection" link to `/connections/new`. Levels: target → user databases, then a collapsed "System databases" group → (Postgres) schemas → "Tables", "Views", "Procedures", "Functions" (non-empty only) → names (plain text). Each level shows "Loading…" or the server's error message with a "Try again" button. Unavailable targets show their reason and aren't expandable; non-browsable databases aren't expandable. Target rows link to `/c/<target>`, database rows to `/c/<target>/db/<encodeURIComponent(db)>`. `role="tree"`/`treeitem`/`group`, `aria-expanded`, roving `tabIndex`.
 - Shell: shown only for the app view (not session/status screens). ≥ 768 px: left column `w-72`, sticky, scrolling independently, content on the right; widen the container from `max-w-5xl` to fit. < 768 px: the sidebar sits in a `<details>` "Browse" disclosure above the content.
 
-- [ ] **Step 1: Write failing tests** `tree-model.test.ts`: `"nodeId keeps names with dots and quotes distinct"` (`nodeId(["a.b", "c"]) !== nodeId(["a", "b.c"])`, and a name containing `"` round-trips through `JSON.parse`), `"ArrowDown moves to the next visible node"`, `"ArrowRight opens a collapsed node"`, `"ArrowRight on an open node moves to its first child"`, `"ArrowLeft on a closed node moves to its parent"`, `"Home and End jump to the ends"`.
-- [ ] **Step 2: Run** `bun test apps/web/src/features/explorer` — Expected: FAIL.
-- [ ] **Step 3: Implement** `tree-model.ts`, the hooks, `TreeNode.tsx`, `Sidebar.tsx`, and the shell.
-- [ ] **Step 4: Run** `bun test apps/web` and `bun run typecheck` — Expected: PASS.
-- [ ] **Step 5: Verify in a browser**: `bun run dev` with one running Dpilot Postgres server; headless-Edge screenshots at 1280 and 390 px wide (as in M1); expand server → database → schema → tables by keyboard. Expected: tree renders, system databases collapsed, visible focus ring.
-- [ ] **Step 6: Commit** `feat(web): sidebar explorer tree`.
+- [x] **Step 1: Write failing tests** `tree-model.test.ts`: `"nodeId keeps names with dots and quotes distinct"` (`nodeId(["a.b", "c"]) !== nodeId(["a", "b.c"])`, and a name containing `"` round-trips through `JSON.parse`), `"ArrowDown moves to the next visible node"`, `"ArrowRight opens a collapsed node"`, `"ArrowRight on an open node moves to its first child"`, `"ArrowLeft on a closed node moves to its parent"`, `"Home and End jump to the ends"`.
+- [x] **Step 2: Run** `bun test apps/web/src/features/explorer` — Expected: FAIL.
+- [x] **Step 3: Implement** `tree-model.ts`, the hooks, `TreeNode.tsx`, `Sidebar.tsx`, and the shell.
+- [x] **Step 4: Run** `bun test apps/web` and `bun run typecheck` — Expected: PASS.
+- [x] **Step 5: Verify in a browser**: `bun run dev` with one running Dpilot Postgres server; headless-Edge screenshots at 1280 and 390 px wide (as in M1); expand server → database → schema → tables by keyboard. Expected: tree renders, system databases collapsed, visible focus ring.
+- [x] **Step 6: Commit** `feat(web): sidebar explorer tree`.
 
 ---
 
@@ -367,12 +369,12 @@ Behaviour:
   - `switchEngine(values: FormValues, engine: EngineId): FormValues` — replaces port/user only where they still equal the previous engine's defaults.
 - `ConnectionScreens.tsx` exports `NewConnectionScreen` and `EditConnectionScreen({ id })`. Fields: Label, Engine (segmented, like the new-server screen), Host, Port, User, Password (edit with `hasPassword`: placeholder "Saved. Leave empty to keep it."; "Enter the password again" note when `needsPassword` or `passwordLost`), Default database (optional), TLS (Off / Require / Verify; CA certificate textarea only with Verify). Buttons "Test connection" (inline result, `aria-live="polite"`: "Connected to <Engine label> <version>." or the failure message) and "Save connection" (navigates to `/c/c.<id>`; disabled while `needsPassword`). Edit screen: "Delete connection" with a confirm step "Delete <label>? Dpilot forgets this connection. The server isn't changed." Server `issues` map to fields as in `NewInstanceScreen`.
 
-- [ ] **Step 1: Write failing tests** `form-model.test.ts`: `"emptyForm uses the engine's port and user"`, `"switchEngine keeps a port the user typed"`, `"toInput turns blanks into null"`, `"toInput drops the CA unless verifying"`, `"toPatch omits a blank password"`, `"needsPassword when the host changes and the password is blank"`, `"no password needed for a label-only change"`.
-- [ ] **Step 2: Run** `bun test apps/web/src/features/connections` — Expected: FAIL.
-- [ ] **Step 3: Implement** `form-model.ts`, then the components and routes.
-- [ ] **Step 4: Run** `bun test apps/web` and `bun run typecheck` — Expected: PASS.
-- [ ] **Step 5: Verify in a browser**: add a connection to a running Dpilot MySQL server with its host, port and password; Test (success); Save; it appears under "Connections". Edit the host to `127.0.0.2` with a blank password → the note shows and Save is disabled. Delete it. Screenshots at 1280 and 390 px.
-- [ ] **Step 6: Commit** `feat(web): add, test and edit saved connections`.
+- [x] **Step 1: Write failing tests** `form-model.test.ts`: `"emptyForm uses the engine's port and user"`, `"switchEngine keeps a port the user typed"`, `"toInput turns blanks into null"`, `"toInput drops the CA unless verifying"`, `"toPatch omits a blank password"`, `"needsPassword when the host changes and the password is blank"`, `"no password needed for a label-only change"`.
+- [x] **Step 2: Run** `bun test apps/web/src/features/connections` — Expected: FAIL.
+- [x] **Step 3: Implement** `form-model.ts`, then the components and routes.
+- [x] **Step 4: Run** `bun test apps/web` and `bun run typecheck` — Expected: PASS.
+- [x] **Step 5: Verify in a browser**: add a connection to a running Dpilot MySQL server with its host, port and password; Test (success); Save; it appears under "Connections". Edit the host to `127.0.0.2` with a blank password → the note shows and Save is disabled. Delete it. Screenshots at 1280 and 390 px.
+- [x] **Step 6: Commit** `feat(web): add, test and edit saved connections`.
 
 ---
 
@@ -391,9 +393,9 @@ Behaviour:
 - `DatabaseOverview({ target, db })`: heading = db name; MySQL: Tables / Views / Procedures / Functions; Postgres: per schema, the same groups. Empty groups read "No tables.", "No views.", etc. Names are plain text (opening tables is M3).
 - README "What you can do": saved connections (TLS), sidebar tree, server and database overviews; where data lives (`~/.dpilot/dpilot.db`, `~/.dpilot/key`, user-only permissions; on Windows the user-profile ACL applies) and what losing the key means. PLAN.md §6: note that Dpilot servers are live targets rather than stored connection rows, linking the spec.
 
-- [ ] **Step 1: Write failing tests** `overview-model.test.ts`: each `formatUptime` example above; `"matches name or value, ignoring case"`; `"blank query returns everything"`.
-- [ ] **Step 2: Run** `bun test apps/web/src/features/explorer` — Expected: FAIL.
-- [ ] **Step 3: Implement** the model, screens, routes, Browse link, README and PLAN.md edits.
-- [ ] **Step 4: Run** `bun test`, `bun run typecheck`, and `bunx vite build` in `apps/web` — Expected: all pass.
-- [ ] **Step 5: Verify M2 acceptance**: with a Dpilot Postgres server (first database `app`) and a saved connection to a Dpilot MySQL server, open both server overviews (variable search filters), expand both trees to tables, open a database overview for each. Screenshots at 1280 and 390 px. Remove the test servers and volumes, and delete the test connection.
-- [ ] **Step 6: Commit** `feat(web): server and database overviews`.
+- [x] **Step 1: Write failing tests** `overview-model.test.ts`: each `formatUptime` example above; `"matches name or value, ignoring case"`; `"blank query returns everything"`.
+- [x] **Step 2: Run** `bun test apps/web/src/features/explorer` — Expected: FAIL.
+- [x] **Step 3: Implement** the model, screens, routes, Browse link, README and PLAN.md edits.
+- [x] **Step 4: Run** `bun test`, `bun run typecheck`, and `bunx vite build` in `apps/web` — Expected: all pass.
+- [x] **Step 5: Verify M2 acceptance**: with a Dpilot Postgres server (first database `app`) and a saved connection to a Dpilot MySQL server, open both server overviews (variable search filters), expand both trees to tables, open a database overview for each. Screenshots at 1280 and 390 px. Remove the test servers and volumes, and delete the test connection.
+- [x] **Step 6: Commit** `feat(web): server and database overviews`.

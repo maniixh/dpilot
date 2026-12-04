@@ -6,9 +6,9 @@ Dpilot is a single binary. Run it, and it opens a browser tab where you can star
 containers (MySQL, MariaDB, PostgreSQL and more) and work with their schemas and data. See
 [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 
-> Status: milestone M4. Dpilot manages MySQL, MariaDB and PostgreSQL containers, browses and
-> edits their data, runs SQL, and designs schemas. Relationships, import/export and admin tools
-> arrive in later milestones.
+> Status: M0–M4 complete; next up is M5 (relationships & routines). Dpilot manages
+> MySQL, MariaDB and PostgreSQL containers, browses and edits their data, runs SQL, and designs
+> schemas. Relationships, import/export and admin tools arrive in later milestones.
 
 ## What you can do
 
