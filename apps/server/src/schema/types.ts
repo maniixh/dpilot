@@ -57,9 +57,11 @@ export interface SchemaAdapter {
   routineIdentities(db: string, schema: string, kind: RoutineKind, name: string): Promise<string[]>;
   /**
    * Runs view and routine definition statements, each of which must be exactly one statement.
-   * Every statement is first prepared with one dummy parameter, which runs nothing; text the
-   * server won't prepare as a single statement is refused with `invalid_request` before any
-   * statement runs, and any other preflight error is the engine's, with nothing run. Then:
+   * Every statement is first sent with one dummy parameter it doesn't use, relying on the server
+   * refusing to bind it (so nothing runs); text the server won't prepare as a single statement is
+   * refused with `invalid_request` before any statement runs, and any other preflight error is
+   * the engine's, with nothing run. Text with a placeholder of its own lets the server bind the
+   * parameter, so it may have run; that is refused with `invalid_request` too. Then:
    * - PostgreSQL runs them in one transaction (`atomic` is ignored). A result that still shows
    *   several statements rolls back with `invalid_request`. With a guard, the run must rewrite
    *   the guarded overload and keep the set of overloads, or it rolls back with

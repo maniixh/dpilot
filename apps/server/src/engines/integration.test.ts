@@ -4,7 +4,10 @@ import type {
   DraftColumn,
   EngineId,
   QueryRequest,
+  QueryRun,
   RoutineKind,
+  RoutineRef,
+  RoutineValue,
   TableDesign,
   TableDraft,
 } from "@dpilot/shared";
@@ -17,6 +20,10 @@ import { createInstanceService } from "../instances/service.ts";
 import { bunSessionFactory } from "../query/bun-session.ts";
 import { createQueryService } from "../query/service.ts";
 import type { QueryService } from "../query/types.ts";
+import {
+  createDefinitionsService,
+  type DefinitionsService,
+} from "../schema/definitions-service.ts";
 import { diff } from "../schema/design-diff.ts";
 import { createSchemaService } from "../schema/service.ts";
 import { managedFunctionName } from "../schema/triggers.ts";
@@ -1915,7 +1922,9 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
                 adapter.runDefinition(SCRATCH_DB, [text], false, null),
               ).rejects.toMatchObject({
                 code: "invalid_request",
-                message: "Write exactly one statement.",
+                message: expect.stringMatching(
+                  /^The server couldn't read this as exactly one statement: ./,
+                ),
               });
               const tables = await rawQuery(
                 "SELECT TABLE_NAME AS name FROM information_schema.TABLES " +
@@ -1962,6 +1971,300 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           } finally {
             await adapter.close();
           }
+        });
+
+        /** The definitions service on fresh clients and sessions for the scratch database. */
+        const withDefinitions = async <T>(
+          readOnly: boolean,
+          use: (service: DefinitionsService, query: QueryService) => Promise<T>,
+        ): Promise<T> => {
+          const scratch = { ...config(), database: SCRATCH_DB, readOnly };
+          const ctx = { managed: true, readOnly };
+          const adapter = createSchemaAdapter(scratch, bunSqlFactory, ctx);
+          const query = createQueryService({
+            resolve: async () => ({ config: scratch, ctx }),
+            sessions: bunSessionFactory,
+            history: createHistoryStore(openStore(":memory:")),
+            now: Date.now,
+          });
+          const service = createDefinitionsService(
+            {
+              schema: (_target, run) => run(adapter, ctx, fixture.engine),
+              invalidate: () => {},
+              forgetDatabase: (_target, db) => adapter.closeDatabase(db),
+              resolve: async () => ({ config: scratch, ctx }),
+            },
+            query,
+          );
+          try {
+            return await use(service, query);
+          } finally {
+            await query.closeAll();
+            await adapter.close();
+          }
+        };
+        const value = (text: string): RoutineValue => ({ kind: "value", text });
+        const runOf = (routineRef: RoutineRef, values: RoutineValue[]) => ({
+          routine: routineRef,
+          values,
+          runId: crypto.randomUUID(),
+          tab: crypto.randomUUID(),
+          maxRows: 100,
+        });
+        /** The first cell of the last result set. */
+        const cellOf = (run: QueryRun) => {
+          const rows = run.outcomes.filter((outcome) => outcome.kind === "rows").at(-1);
+          if (rows?.kind !== "rows") throw new Error(`expected rows: ${JSON.stringify(run)}`);
+          return rows.rows[0]?.[0];
+        };
+
+        if (pg) {
+          test("runs the chosen overload", async () => {
+            await raw(
+              "CREATE FUNCTION public.m5_ov(q integer) RETURNS text " +
+                "LANGUAGE sql AS $$SELECT 'integer'$$",
+              "CREATE FUNCTION public.m5_ov(q bigint) RETURNS text " +
+                "LANGUAGE sql AS $$SELECT 'bigint'$$",
+              "CREATE FUNCTION public.m5_ov(q integer, note text) RETURNS text " +
+                "LANGUAGE sql AS $$SELECT 'two'$$",
+            );
+            await withDefinitions(false, async (service) => {
+              const cases: [string, RoutineValue[], string][] = [
+                ["q integer", [value("5")], "integer"],
+                ["q bigint", [value("5")], "bigint"],
+                ["q integer, note text", [value("5"), value("x")], "two"],
+              ];
+              for (const [args, values, expected] of cases) {
+                const ref = routine("function", "m5_ov", args);
+                const run = await service.routineRun("t", SCRATCH_DB, runOf(ref, values));
+                expect(run.stopped).toBeNull();
+                expect(cellOf(run)).toBe(expected);
+              }
+            });
+          });
+
+          test("refuses a replace that changes the argument list", async () => {
+            const fn = (args: string, body: string) =>
+              `CREATE OR REPLACE FUNCTION public.m5_ra(${args}) RETURNS integer ` +
+              `LANGUAGE sql AS '${body}'`;
+            await raw(fn("x integer", "SELECT x"));
+            await withDefinitions(false, async (service) => {
+              const ref = routine("function", "m5_ra", "x integer");
+              const { version } = await service.routine("t", SCRATCH_DB, ref);
+              const replace = {
+                op: "replace" as const,
+                kind: "function" as const,
+                schema: "public",
+                name: "m5_ra",
+                args: "x integer",
+                text: fn("x text", "SELECT 1"),
+                version,
+                confirmed: true,
+              };
+              await expect(
+                service.definitionApply("t", SCRATCH_DB, replace),
+              ).rejects.toMatchObject({
+                code: "invalid_request",
+                message: "This changes the argument list. Create it as new, then drop the old one.",
+              });
+              const overloads = await rawQuery(
+                "SELECT pg_get_function_identity_arguments(oid) AS args, prosrc AS body " +
+                  "FROM pg_proc WHERE proname = 'm5_ra'",
+              );
+              expect(overloads).toEqual([{ args: "x integer", body: "SELECT x" }]);
+            });
+          });
+
+          test("cancels a slow refresh", async () => {
+            await raw(
+              "CREATE MATERIALIZED VIEW public.m5_slow AS SELECT 1 AS x FROM pg_sleep(5) " +
+                "WITH NO DATA",
+            );
+            await withDefinitions(false, async (service, query) => {
+              const request = {
+                ref: { schema: "public", table: "m5_slow" },
+                concurrently: false,
+                runId: crypto.randomUUID(),
+                tab: crypto.randomUUID(),
+              };
+              const started = Date.now();
+              const pending = service.viewRefresh("t", SCRATCH_DB, request);
+              await Bun.sleep(1000);
+              await query.cancel("t", request.runId);
+              const run = await pending;
+              expect(Date.now() - started).toBeLessThan(4000);
+              expect(run.stopped).not.toBeNull();
+              const view = await service.view("t", SCRATCH_DB, request.ref);
+              expect(view.populated).toBe(false);
+            });
+          });
+        }
+
+        test("round-trips a value with quotes and backslashes through a function", async () => {
+          await raw(
+            pg
+              ? "CREATE FUNCTION public.m5_echo(t text) RETURNS text LANGUAGE sql AS 'SELECT t'"
+              : "CREATE FUNCTION m5_echo(t TEXT) RETURNS TEXT DETERMINISTIC RETURN t",
+          );
+          const text = `it's a \\ back\\\\slash "q"; -- done ü`;
+          const echo = () =>
+            withDefinitions(false, async (service) => {
+              const ref = routine("function", "m5_echo", pg ? "t text" : null);
+              const run = await service.routineRun("t", SCRATCH_DB, runOf(ref, [value(text)]));
+              expect(run.stopped).toBeNull();
+              expect(cellOf(run)).toBe(text);
+            });
+          await echo();
+          // New connections pick up the other string mode.
+          const mode = pg ? "" : String((await rawQuery("SELECT @@GLOBAL.sql_mode AS m"))[0]?.m);
+          const [other, restore] = pg
+            ? [
+                `ALTER DATABASE ${SCRATCH_DB} SET standard_conforming_strings = off`,
+                `ALTER DATABASE ${SCRATCH_DB} RESET standard_conforming_strings`,
+              ]
+            : [
+                "SET GLOBAL sql_mode = CONCAT(@@GLOBAL.sql_mode, ',NO_BACKSLASH_ESCAPES')",
+                `SET GLOBAL sql_mode = '${mode}'`,
+              ];
+          await raw(other);
+          try {
+            await echo();
+          } finally {
+            await raw(restore);
+          }
+        });
+
+        test("a writing function on a read-only connection fails and leaves no row", async () => {
+          await raw(
+            "CREATE TABLE m5_log (id INT)",
+            pg
+              ? "CREATE FUNCTION public.m5_write() RETURNS integer LANGUAGE sql " +
+                  "AS 'INSERT INTO public.m5_log VALUES (1) RETURNING id'"
+              : "CREATE FUNCTION m5_write() RETURNS INT DETERMINISTIC MODIFIES SQL DATA " +
+                  "BEGIN INSERT INTO m5_log VALUES (1); RETURN 1; END",
+            pg
+              ? "CREATE PROCEDURE public.m5_wproc() LANGUAGE sql " +
+                  "AS 'INSERT INTO public.m5_log VALUES (2)'"
+              : "CREATE PROCEDURE m5_wproc() INSERT INTO m5_log VALUES (2)",
+          );
+          await withDefinitions(true, async (service) => {
+            const write = routine("function", "m5_write");
+            const run = await service.routineRun("t", SCRATCH_DB, runOf(write, []));
+            expect(run.stopped).toBe("error");
+            expect(run.outcomes.some((outcome) => outcome.kind === "error")).toBe(true);
+            await expect(
+              service.routineRun("t", SCRATCH_DB, runOf(routine("procedure", "m5_wproc"), [])),
+            ).rejects.toMatchObject({ code: "read_only" });
+          });
+          const [count] = await rawQuery("SELECT COUNT(*) AS n FROM m5_log");
+          expect(Number(count?.n)).toBe(0);
+        });
+
+        test("create, replace and drop a view, function and procedure", async () => {
+          const schemaName = pg ? "public" : null;
+          const cases = pg
+            ? [
+                {
+                  kind: "view" as const,
+                  name: "m5_cv",
+                  args: null,
+                  create: "CREATE VIEW public.m5_cv AS SELECT 1 AS x",
+                  replace: "CREATE VIEW public.m5_cv AS SELECT 1 AS x, 2 AS y",
+                },
+                {
+                  kind: "function" as const,
+                  name: "m5_cf",
+                  args: "x integer",
+                  create:
+                    "CREATE FUNCTION public.m5_cf(x integer) RETURNS integer " +
+                    "LANGUAGE sql AS 'SELECT x'",
+                  replace:
+                    "CREATE FUNCTION public.m5_cf(x integer) RETURNS integer " +
+                    "LANGUAGE sql AS 'SELECT x + 2'",
+                },
+                {
+                  kind: "procedure" as const,
+                  name: "m5_cp",
+                  args: "IN x integer",
+                  create: "CREATE PROCEDURE public.m5_cp(x integer) LANGUAGE sql AS 'SELECT x'",
+                  replace:
+                    "CREATE PROCEDURE public.m5_cp(x integer) LANGUAGE sql AS 'SELECT x + 2'",
+                },
+              ]
+            : [
+                {
+                  kind: "view" as const,
+                  name: "m5_cv",
+                  args: null,
+                  create: "CREATE VIEW m5_cv AS SELECT 1 AS x",
+                  replace: "CREATE VIEW m5_cv AS SELECT 1 AS x, 2 AS y",
+                },
+                {
+                  kind: "function" as const,
+                  name: "m5_cf",
+                  args: null,
+                  create: "CREATE FUNCTION m5_cf(x INT) RETURNS INT DETERMINISTIC RETURN x",
+                  replace: "CREATE FUNCTION m5_cf(x INT) RETURNS INT DETERMINISTIC RETURN x + 2",
+                },
+                {
+                  kind: "procedure" as const,
+                  name: "m5_cp",
+                  args: null,
+                  create: "CREATE PROCEDURE m5_cp(x INT) BEGIN SELECT x; END",
+                  replace: "CREATE PROCEDURE m5_cp(x INT) BEGIN SELECT x + 2; END",
+                },
+              ];
+          await withDefinitions(false, async (service) => {
+            for (const item of cases) {
+              const read = () =>
+                item.kind === "view"
+                  ? service.view("t", SCRATCH_DB, { schema: schemaName, table: item.name })
+                  : service.routine("t", SCRATCH_DB, routine(item.kind, item.name, item.args));
+              const base = {
+                kind: item.kind,
+                schema: schemaName,
+                args: null,
+                version: null,
+                confirmed: false,
+              };
+              const create = { ...base, op: "create" as const, name: null, text: item.create };
+              expect(await service.definitionApply("t", SCRATCH_DB, create)).toEqual({
+                applied: [item.create],
+              });
+              const first = await read();
+
+              const replace = {
+                ...base,
+                op: "replace" as const,
+                name: item.name,
+                args: item.args,
+                text: item.replace,
+                version: first.version,
+                confirmed: true,
+              };
+              const preview = await service.definitionPreview("t", SCRATCH_DB, replace);
+              expect(preview.destructive).toBe(!pg && item.kind !== "view");
+              const replaced = await service.definitionApply("t", SCRATCH_DB, replace);
+              expect(replaced.applied).toEqual(preview.statements);
+              const second = await read();
+              expect(second.version).not.toBe(first.version);
+              expect(JSON.stringify(second)).toContain(item.kind === "view" ? '"y"' : "x + 2");
+              await expect(
+                service.definitionApply("t", SCRATCH_DB, replace),
+              ).rejects.toMatchObject({ code: "stale_design" });
+
+              const drop = {
+                ...base,
+                op: "drop" as const,
+                name: item.name,
+                args: item.args,
+                text: null,
+                confirmed: true,
+              };
+              await service.definitionApply("t", SCRATCH_DB, drop);
+              await expect(read()).rejects.toMatchObject({ code: "not_found" });
+            }
+          });
         });
       });
     });

@@ -6,6 +6,7 @@ import { createExplorer } from "../explorer/service.ts";
 import type { Explorer } from "../explorer/types.ts";
 import { createInstanceService } from "../instances/service.ts";
 import { createQueryService } from "../query/service.ts";
+import { createDefinitionsService } from "../schema/definitions-service.ts";
 import { createSchemaService } from "../schema/service.ts";
 import { openStore } from "../store/database.ts";
 import { createHistoryStore } from "../store/history.ts";
@@ -97,6 +98,7 @@ export function buildTestApp(overrides: Partial<AppDeps> = {}) {
     explorer,
     query,
     schema: createSchemaService(explorer),
+    definitions: createDefinitionsService(explorer, query),
     history,
     savedQueries,
     staticFiles: null,

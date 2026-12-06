@@ -24,8 +24,10 @@ export interface Explorer {
     target: TargetId,
     use: (adapter: SchemaAdapter, ctx: AdapterContext, engine: EngineId) => Promise<T>,
   ): Promise<T>;
-  /** Drops cached table metadata for `db` after its structure changed. */
+  /** Drops cached table metadata for `db` after its structure changed, and tells listeners. */
   invalidate(target: TargetId, db: string): void;
+  /** Called by `invalidate`, so other caches of `db` (the overview) are dropped too. */
+  onInvalidate(listener: (target: TargetId, db: string) => void): void;
   /** Connects once with unsaved settings and reports the outcome; never caches. */
   test(request: ConnectionTestRequest): Promise<TestResult>;
   /** Closes and drops the target's cached adapters, if any. */

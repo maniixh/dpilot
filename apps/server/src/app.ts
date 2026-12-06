@@ -18,6 +18,7 @@ import type { QueryService } from "./query/types.ts";
 import { catalogRoutes } from "./routes/catalog.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { dataRoutes } from "./routes/data.ts";
+import { definitionRoutes } from "./routes/definitions.ts";
 import { dockerRoutes } from "./routes/docker.ts";
 import { explorerRoutes } from "./routes/explorer.ts";
 import { healthRoutes } from "./routes/health.ts";
@@ -25,6 +26,7 @@ import { historyRoutes, savedQueryRoutes } from "./routes/history.ts";
 import { instanceRoutes } from "./routes/instances.ts";
 import { queryRoutes } from "./routes/query.ts";
 import { schemaRoutes } from "./routes/schema.ts";
+import type { DefinitionsService } from "./schema/definitions-service.ts";
 import type { SchemaService } from "./schema/service.ts";
 import { SchemaError } from "./schema/types.ts";
 import {
@@ -46,6 +48,7 @@ export interface AppDeps {
   explorer: Explorer;
   query: QueryService;
   schema: SchemaService;
+  definitions: DefinitionsService;
   history: HistoryStore;
   savedQueries: SavedQueryStore;
   /** Serves the web UI; null in dev mode where Vite serves it. */
@@ -65,6 +68,7 @@ export function createApp(deps: AppDeps) {
     .route("/c", explorerRoutes(deps.explorer))
     .route("/c", dataRoutes(deps.explorer))
     .route("/c", schemaRoutes(deps.schema))
+    .route("/c", definitionRoutes(deps.definitions))
     .route("/c", queryRoutes(deps.query))
     .route("/history", historyRoutes(deps.history))
     .route("/saved-queries", savedQueryRoutes(deps.savedQueries))

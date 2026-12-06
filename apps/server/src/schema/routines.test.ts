@@ -276,12 +276,13 @@ describe("runDefinition preflight", () => {
     expect(fake.calls).toEqual([{ database: "app", text, params: ["x"] }]);
 
     const mysql = new FakeSqlFactory();
-    mysql.respond(/DROP TABLE/, driverError({ errno: 1064 }, "syntax"));
+    mysql.respond(/DROP TABLE/, driverError({ errno: 1064 }, "You have an error near 'DROP'"));
     const mysqlAdapter = createMysqlSchemaAdapter(mysqlConfig, mysql.factory, ctx);
     const smuggle = "CREATE PROCEDURE p() SELECT 1 AS `begin`; DROP TABLE t";
     await expect(mysqlAdapter.runDefinition("app", [smuggle], false, null)).rejects.toMatchObject({
       code: "invalid_request",
-      message: "Write exactly one statement.",
+      message:
+        "The server couldn't read this as exactly one statement: You have an error near 'DROP'",
     });
     expect(mysql.calls.map((call) => call.params)).toEqual([["x"]]);
   });
@@ -331,7 +332,8 @@ describe("runDefinition preflight", () => {
       adapter.runDefinition("app", ["CREATE VIEW v AS SELECT ?"], false, null),
     ).rejects.toMatchObject({
       code: "invalid_request",
-      message: "Remove parameter placeholders (? or $1) from the definition.",
+      message:
+        "The definition has a parameter placeholder (? or $1), so the server may have run it during the single-statement check. Check the object, then remove the placeholder.",
     });
   });
 });

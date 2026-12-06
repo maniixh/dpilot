@@ -262,6 +262,15 @@ test("forget and a changed config notify listeners", async () => {
   expect(forgotten).toEqual([target, target]);
 });
 
+test("invalidate notifies its listeners with the target and database", async () => {
+  addServer("orders");
+  const seen: string[] = [];
+  explorer.onInvalidate((target, db) => seen.push(`${target}/${db}`));
+  explorer.invalidate("s.orders", "app");
+  explorer.invalidate("s.never-opened", "shop");
+  expect(seen).toEqual(["s.orders/app", "s.never-opened/shop"]);
+});
+
 test("test reports a failure as a result", async () => {
   sql.respond(/VERSION/, driverError({ errno: 1045 }));
   expect(await explorer.test(input)).toEqual({

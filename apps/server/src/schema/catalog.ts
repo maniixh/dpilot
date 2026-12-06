@@ -137,8 +137,9 @@ export type PreflightOutcome = "single" | "multiple" | "other";
 const MYSQL_WRONG_COUNT = "ERR_MYSQL_WRONG_NUMBER_OF_PARAMETERS_PROVIDED";
 
 /**
- * How the server answered a statement prepared with one bound parameter it doesn't use.
- * Preparing runs nothing. One statement fails for the parameter itself: PostgreSQL can't type
+ * How the server answered a statement sent with one bound parameter it doesn't use. The driver
+ * prepares and then executes it, so this relies on the server refusing to bind: when it does,
+ * nothing ran. One statement fails for the parameter itself: PostgreSQL can't type
  * `$1` (42P18); MySQL won't prepare a routine statement (1295) or Bun finds the parameter
  * count wrong. Several statements fail to prepare: PostgreSQL says so, MySQL reports a syntax
  * error (1064), which a single statement with a real syntax error also gives.
@@ -156,6 +157,16 @@ export function preflightOutcome(dialect: "mysql" | "postgres", error: unknown):
   return errno === 1064 ? "multiple" : "other";
 }
 
+/**
+ * PostgreSQL names several statements outright. MySQL's 1064 is also a plain syntax error in one
+ * statement, so its message is kept.
+ */
+function multipleMessage(dialect: "mysql" | "postgres", error: unknown): string {
+  if (dialect === "postgres") return "Write exactly one statement.";
+  const detail = error instanceof Error ? error.message : String(error);
+  return `The server couldn't read this as exactly one statement: ${detail}`;
+}
+
 async function preflight(
   client: SqlClient,
   statement: string,
@@ -171,9 +182,11 @@ async function preflight(
 
 /**
  * Runs definition statements after checking that each holds exactly one statement. Each is first
- * prepared with one dummy parameter, which runs nothing: the server refuses to prepare several
- * statements at once, even ones a text query would run one after another (COMMIT included).
- * Nothing runs unless every statement passes.
+ * sent with one dummy parameter it doesn't use, relying on the server refusing to bind it: a
+ * single statement fails for the unused parameter, and several statements fail to prepare at
+ * all, even ones a text query would run one after another (COMMIT included). Only when the text
+ * has a placeholder of its own can the server bind it, and then that statement may have run.
+ * Nothing else runs unless every statement passes.
  */
 export async function runDefinitionStatements(
   config: ConnectionConfig,
@@ -187,13 +200,13 @@ export async function runDefinitionStatements(
   for (let index = 0; index < statements.length; index++) {
     const { outcome, error } = await preflight(client, statements[index] ?? "", dialect);
     if (outcome === "multiple") {
-      throw new SchemaError("invalid_request", "Write exactly one statement.");
+      throw new SchemaError("invalid_request", multipleMessage(dialect, error));
     }
     if (outcome === "ran") {
-      // The dummy parameter was bound and the statement ran: the text had a placeholder.
+      // The server bound the dummy parameter, so the text had a placeholder and may have run.
       throw new SchemaError(
         "invalid_request",
-        "Remove parameter placeholders (? or $1) from the definition.",
+        "The definition has a parameter placeholder (? or $1), so the server may have run it during the single-statement check. Check the object, then remove the placeholder.",
       );
     }
     if (outcome === "other") throw ddlFailed(error, config, ctx, statements, index, true, []);
