@@ -10,7 +10,12 @@ function check(
   text: string,
   dialect: Dialect,
   kind: DefinitionKind,
-  options: { schema?: string | null; same?: Same; backslashEscapes?: boolean } = {},
+  options: {
+    schema?: string | null;
+    same?: Same;
+    backslashEscapes?: boolean;
+    standardStrings?: boolean;
+  } = {},
 ) {
   const fallback = dialect === "mysql" ? null : "public";
   const schema = options.schema === undefined ? fallback : options.schema;
@@ -20,6 +25,7 @@ function check(
     schema,
     same: options.same ?? null,
     backslashEscapes: options.backslashEscapes ?? true,
+    standardStrings: options.standardStrings ?? true,
   });
 }
 
@@ -128,6 +134,29 @@ END`;
     const text = 'CREATE VIEW public.v AS SELECT \'a\\b\' AS x, 1 AS "c\\d"';
     const checked = check(text, "postgres", "view", { backslashEscapes: false });
     expect(checked.body).toBe(text);
+  });
+
+  test("PostgreSQL plain strings with backslashes when strings are standard", () => {
+    const probe = "CREATE VIEW public.v AS SELECT '\\''; DROP TABLE t; -- ' AS x";
+    const checked = check(probe, "postgres", "view", { standardStrings: true });
+    expect(checked.body).toBe(probe);
+    const plain = "CREATE VIEW public.v AS SELECT 'a\\nb' AS x";
+    expect(check(plain, "postgres", "view", { standardStrings: true }).body).toBe(plain);
+  });
+
+  test("PostgreSQL E-strings and dollar quotes with backslashes, whatever the mode", () => {
+    for (const standardStrings of [true, false]) {
+      const escaped = "CREATE VIEW public.v AS SELECT E'a\\nb' AS x";
+      expect(check(escaped, "postgres", "view", { standardStrings }).body).toBe(escaped);
+      const dollar =
+        "CREATE FUNCTION public.f() RETURNS text LANGUAGE sql AS $$ SELECT 'a\\b' $$";
+      expect(check(dollar, "postgres", "function", { standardStrings }).body).toBe(dollar);
+    }
+  });
+
+  test("MySQL ignores the standard-strings setting", () => {
+    const text = "CREATE VIEW v AS SELECT 'a\\nb' AS x";
+    expect(check(text, "mysql", "view", { standardStrings: false }).body).toBe(text);
   });
 
   test("executable-comment markers inside strings and plain comments are fine", () => {
@@ -302,6 +331,19 @@ describe("checkDefinition rejects", () => {
     expect(checked.body).toBe(smuggle);
     const two = "CREATE PROCEDURE p() SELECT '\\''; DROP TABLE t; -- '";
     rejects(() => check(two, "mysql", "procedure", { backslashEscapes: true }), /one statement/);
+  });
+
+  test("a PostgreSQL backslash smuggle with standard_conforming_strings off", () => {
+    const probe = "CREATE VIEW public.v AS SELECT '\\''; DROP TABLE t; -- ' AS x";
+    rejects(
+      () => check(probe, "postgres", "view", { standardStrings: false }),
+      /^This server reads backslashes in strings as escapes \(standard_conforming_strings is off\); remove backslashes from quoted text or use E'…'\.$/,
+    );
+    const plain = "CREATE VIEW public.v AS SELECT 'a\\nb' AS x";
+    rejects(
+      () => check(plain, "postgres", "view", { standardStrings: false }),
+      /standard_conforming_strings/,
+    );
   });
 
   test("a double-quoted token with a backslash, whatever the mode", () => {

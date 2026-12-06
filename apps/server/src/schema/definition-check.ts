@@ -29,6 +29,11 @@ export interface DefinitionExpectation {
    * NO_BACKSLASH_ESCAPES). Ignored on PostgreSQL.
    */
   backslashEscapes: boolean;
+  /**
+   * PostgreSQL only: whether plain '...' strings keep backslashes literally (false when
+   * standard_conforming_strings is off). Ignored on MySQL.
+   */
+  standardStrings: boolean;
 }
 
 const KIND_LABELS: Record<DefinitionKind, string> = {
@@ -415,6 +420,22 @@ function refuseLiteralBackslashes(text: string, backslashEscapes: boolean): void
   }
 }
 
+/**
+ * The shared tokenizer reads a plain PostgreSQL '...' string with no backslash escapes, but a
+ * server with standard_conforming_strings off reads them as escapes, so such a string could end
+ * somewhere else for the server. Plain strings with a backslash are refused there; E'...' is read
+ * with escapes by both, and dollar quotes have none.
+ */
+function refuseEscapingBackslashes(text: string): void {
+  for (const token of tokenize(text, "postgres")) {
+    if (token.kind === "string" && token.text.startsWith("'") && token.text.includes("\\")) {
+      throw invalid(
+        "This server reads backslashes in strings as escapes (standard_conforming_strings is off); remove backslashes from quoted text or use E'…'.",
+      );
+    }
+  }
+}
+
 /** Checks that `text` is one CREATE statement of the expected kind and place. */
 export function checkDefinition(
   text: string,
@@ -427,6 +448,8 @@ export function checkDefinition(
   if (dialect === "mysql") {
     refuseExecutableComments(text);
     refuseLiteralBackslashes(text, expect.backslashEscapes);
+  } else if (!expect.standardStrings) {
+    refuseEscapingBackslashes(text);
   }
   const routine = expect.kind === "procedure" || expect.kind === "function";
   const { source, tokens } = singleStatement(text, dialect, routine);
