@@ -28,6 +28,12 @@ interface SqlEditorProps {
   onRunAll: () => void;
   /** Returns whether it handled the key, so Esc keeps its default when nothing is running. */
   onCancel: () => boolean;
+  /** Fixed when the editor mounts: the text can be selected and copied but not changed. */
+  readOnly?: boolean;
+  /** Fixed when the editor mounts: long lines wrap instead of scrolling sideways. */
+  wrap?: boolean;
+  /** The accessible name, fixed when the editor mounts. */
+  label?: string;
 }
 
 const setError = StateEffect.define<EditorRange | null>();
@@ -124,7 +130,12 @@ export function SqlEditor(props: SqlEditorProps) {
           languageSlot.current.of(language(latest.current.dialect, latest.current.schema)),
           errorField,
           theme,
-          EditorView.contentAttributes.of({ "aria-label": "SQL editor", spellcheck: "false" }),
+          EditorState.readOnly.of(latest.current.readOnly === true),
+          latest.current.wrap === true ? EditorView.lineWrapping : [],
+          EditorView.contentAttributes.of({
+            "aria-label": latest.current.label ?? "SQL editor",
+            spellcheck: "false",
+          }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) latest.current.onChange(update.state.doc.toString());
           }),

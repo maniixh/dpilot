@@ -50,6 +50,8 @@ interface TableScreenProps {
   db: string;
   schema: string | null;
   table: string;
+  /** Shown inside the view screen's Data tab, which has its own header. */
+  embedded?: boolean;
 }
 
 const PAGE_SIZES = [50, 100, 200, 500] as const;
@@ -64,7 +66,7 @@ function useDebounced<T>(value: T, delayMs: number): T {
   return settled;
 }
 
-export function TableScreen({ target, db, schema, table }: TableScreenProps) {
+export function TableScreen({ target, db, schema, table, embedded = false }: TableScreenProps) {
   const state = useTarget(target);
   const summary = state.status === "found" ? state.summary : undefined;
   const ref = useMemo(() => ({ schema, table }), [schema, table]);
@@ -230,13 +232,17 @@ export function TableScreen({ target, db, schema, table }: TableScreenProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      <header>
-        <Link href={databaseHref(target, db)} className={buttonClass.quiet}>
-          Back to {db}
-        </Link>
-        <h1 className="mt-3 font-mono text-2xl font-semibold tracking-tight break-all">{table}</h1>
-        <p className="mt-1 text-slate">{`${kind} in ${where}${server}`}</p>
-      </header>
+      {!embedded && (
+        <header>
+          <Link href={databaseHref(target, db)} className={buttonClass.quiet}>
+            Back to {db}
+          </Link>
+          <h1 className="mt-3 font-mono text-2xl font-semibold tracking-tight break-all">
+            {table}
+          </h1>
+          <p className="mt-1 text-slate">{`${kind} in ${where}${server}`}</p>
+        </header>
+      )}
 
       {meta.data?.readOnlyReason !== null && meta.data?.readOnlyReason !== undefined && (
         <p role="status" className="border-l-2 border-flag pl-4">

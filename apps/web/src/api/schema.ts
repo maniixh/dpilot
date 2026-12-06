@@ -115,7 +115,7 @@ export function useSchemaOptions(target: string, db: string, enabled = true) {
 }
 
 /** Everything a database change can touch: designs, table meta, rows, completion, the explorer. */
-function refreshDatabase(client: QueryClient, target: string, db: string) {
+export function refreshDatabase(client: QueryClient, target: string, db: string) {
   const base = explorerKeys.target(target);
   return Promise.all([
     client.invalidateQueries({ queryKey: dataKeys.db(target, db) }),

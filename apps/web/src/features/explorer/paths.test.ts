@@ -1,12 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
   databaseHref,
+  editDefinitionHref,
   editorHref,
+  newDefinitionHref,
   newTableHref,
   parseExplorerPath,
+  parseRoutineTab,
   parseTableTab,
+  parseViewTab,
+  routineHref,
   tableHref,
   targetHref,
+  viewHref,
 } from "./paths.ts";
 
 describe("explorer paths", () => {
@@ -105,6 +111,97 @@ describe("explorer paths", () => {
       target: "s.app",
       db: "my/db",
     });
+  });
+
+  test("round-trips view and routine paths with awkward names", () => {
+    for (const name of ["a/b", "100%", "my view", "x.y", "it's"]) {
+      for (const schema of [null, "a/b", "it's"]) {
+        expect(parseExplorerPath(viewHref("s.app", "100%", schema, name))).toEqual({
+          kind: "view",
+          target: "s.app",
+          db: "100%",
+          schema,
+          name,
+        });
+        for (const args of [null, "", "integer, text"]) {
+          const ref = { schema, kind: "function" as const, name, args };
+          expect(parseExplorerPath(routineHref("s.app", "my db", schema, ref, "run"))).toEqual({
+            kind: "routine",
+            target: "s.app",
+            db: "my db",
+            ref,
+          });
+        }
+      }
+    }
+    const procedure = { schema: null, kind: "procedure" as const, name: "p", args: null };
+    expect(parseExplorerPath(routineHref("s.app", "shop", null, procedure))).toEqual({
+      kind: "routine",
+      target: "s.app",
+      db: "shop",
+      ref: procedure,
+    });
+  });
+
+  test("view and routine hrefs carry their tab and args in the search", () => {
+    expect(viewHref("s.app", "shop", null, "v")).toBe("/c/s.app/db/shop/view/v");
+    expect(viewHref("s.app", "shop", "public", "v", "definition")).toBe(
+      "/c/s.app/db/shop/schema/public/view/v?tab=definition",
+    );
+    const ref = { schema: "public", kind: "function" as const, name: "f", args: "integer, text" };
+    expect(routineHref("s.app", "shop", "public", ref)).toBe(
+      "/c/s.app/db/shop/schema/public/routine/function/f?args=integer%2C%20text",
+    );
+    expect(routineHref("s.app", "shop", "public", { ...ref, args: "" }, "definition")).toBe(
+      "/c/s.app/db/shop/schema/public/routine/function/f?args=&tab=definition",
+    );
+    expect(parseViewTab("?tab=columns")).toBe("columns");
+    expect(parseViewTab("?tab=dependencies")).toBe("dependencies");
+    expect(parseViewTab("?tab=ddl")).toBe("data");
+    expect(parseRoutineTab("?args=&tab=run")).toBe("run");
+    expect(parseRoutineTab("?tab=definition")).toBe("definition");
+    expect(parseRoutineTab("")).toBe("details");
+    expect(parseExplorerPath("/c/s.app/db/shop/routine/trigger/f")).toBeNull();
+    expect(parseExplorerPath("/c/s.app/db/shop/routine/function/")).toBeNull();
+    expect(parseExplorerPath("/c/s.app/db/shop/view/%E0%A4%A")).toBeNull();
+  });
+
+  test("parses definition paths", () => {
+    expect(newDefinitionHref("s.app", "shop", "public", "materialized_view")).toBe(
+      "/c/s.app/db/shop/schema/public/definition/new/materialized_view",
+    );
+    expect(parseExplorerPath(newDefinitionHref("s.app", "my db", null, "view"))).toEqual({
+      kind: "definition-new",
+      target: "s.app",
+      db: "my db",
+      schema: null,
+      definitionKind: "view",
+    });
+    const edit = editDefinitionHref("s.app", "shop", "a/b", "function", "it's 100%", "int, text");
+    expect(edit).toBe(
+      "/c/s.app/db/shop/schema/a%2Fb/definition/edit/function/it's%20100%25?args=int%2C%20text",
+    );
+    expect(parseExplorerPath(edit)).toEqual({
+      kind: "definition-edit",
+      target: "s.app",
+      db: "shop",
+      schema: "a/b",
+      definitionKind: "function",
+      name: "it's 100%",
+      args: "int, text",
+    });
+    const procedure = editDefinitionHref("s.app", "shop", null, "procedure", "p", null);
+    expect(parseExplorerPath(procedure)).toEqual({
+      kind: "definition-edit",
+      target: "s.app",
+      db: "shop",
+      schema: null,
+      definitionKind: "procedure",
+      name: "p",
+      args: null,
+    });
+    expect(parseExplorerPath("/c/s.app/db/shop/definition/new/table")).toBeNull();
+    expect(parseExplorerPath("/c/s.app/db/shop/definition/edit/view/")).toBeNull();
   });
 
   test("other shapes and broken escapes are not explorer paths", () => {

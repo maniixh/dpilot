@@ -1,44 +1,10 @@
-import { getEngine, type ObjectGroups, routineLabel } from "@dpilot/shared";
+import { getEngine, type ObjectGroups } from "@dpilot/shared";
 import { Link } from "wouter";
 import { useObjects, useSchemas } from "../../api/explorer.ts";
 import { buttonClass } from "../../ui/button.ts";
-import { editorHref, tableHref, targetHref } from "./paths.ts";
+import { OBJECT_GROUPS, objectEntries } from "./object-entries.ts";
+import { editorHref, targetHref } from "./paths.ts";
 import { ErrorLine, OverviewHeader, useTarget } from "./ServerOverview.tsx";
-
-const GROUPS = [
-  { key: "tables", label: "Tables", empty: "No tables." },
-  { key: "views", label: "Views", empty: "No views." },
-  { key: "procedures", label: "Procedures", empty: "No procedures." },
-  { key: "functions", label: "Functions", empty: "No functions." },
-] as const;
-
-function groupEntries(groups: ObjectGroups, key: (typeof GROUPS)[number]["key"]) {
-  if (key === "tables") {
-    return groups.tables.map((name) => ({
-      key: name,
-      name,
-      label: name,
-      linked: true,
-      materialized: false,
-    }));
-  }
-  if (key === "views") {
-    return groups.views.map((view) => ({
-      key: view.name,
-      name: view.name,
-      label: view.name,
-      linked: true,
-      materialized: view.materialized,
-    }));
-  }
-  return groups[key].map((entry) => ({
-    key: routineLabel(entry),
-    name: entry.name,
-    label: routineLabel(entry),
-    linked: false,
-    materialized: false,
-  }));
-}
 
 const GROUP_HEADING =
   "flex items-baseline justify-between border-b border-rule pb-2 text-lg font-semibold";
@@ -129,7 +95,7 @@ function Groups({
 }) {
   return (
     <div className="grid gap-10 sm:grid-cols-2">
-      {GROUPS.map((group) => (
+      {OBJECT_GROUPS.map((group) => (
         <section key={group.key}>
           <h3 className={GROUP_HEADING}>
             {group.label}
@@ -139,18 +105,11 @@ function Groups({
             <p className="py-3 text-slate">{group.empty}</p>
           ) : (
             <ul className="divide-y divide-rule">
-              {groupEntries(groups, group.key).map((entry) => (
+              {objectEntries(groups, group.key, { target, db, schema }).map((entry) => (
                 <li key={entry.key} className="py-2 font-mono text-sm break-all">
-                  {entry.linked ? (
-                    <Link
-                      href={tableHref(target, db, schema, entry.name)}
-                      className="underline-offset-4 hover:underline"
-                    >
-                      {entry.label}
-                    </Link>
-                  ) : (
-                    entry.label
-                  )}
+                  <Link href={entry.href} className="underline-offset-4 hover:underline">
+                    {entry.label}
+                  </Link>
                   {entry.materialized && (
                     <span className="ml-2 font-sans text-xs text-slate">materialized</span>
                   )}

@@ -4,8 +4,6 @@ import {
   dialectOf,
   type EngineId,
   getEngine,
-  type ObjectGroups,
-  routineLabel,
   type TargetSummary,
 } from "@dpilot/shared";
 import { type ReactNode, useEffect } from "react";
@@ -22,7 +20,8 @@ import {
   SchemaOpFlow,
 } from "../schema/DatabaseDialogs.tsx";
 import { type TableAction, TableOpFlow } from "../schema/TableOpFlow.tsx";
-import { databaseHref, editorHref, newTableHref, tableHref, targetHref } from "./paths.ts";
+import { OBJECT_GROUPS, objectEntries } from "./object-entries.ts";
+import { databaseHref, editorHref, newTableHref, targetHref } from "./paths.ts";
 import type { RowMenuItem } from "./RowMenu.tsx";
 import { Tree, TreeEmpty, TreeNode, TreeStatus } from "./TreeNode.tsx";
 import { nodeId } from "./tree-model.ts";
@@ -393,31 +392,6 @@ function schemaMenu(target: string, db: string, schema: string) {
   };
 }
 
-const OBJECT_KINDS = [
-  { key: "tables", label: "Tables" },
-  { key: "views", label: "Views" },
-  { key: "procedures", label: "Procedures" },
-  { key: "functions", label: "Functions" },
-] as const;
-
-function objectEntries(groups: ObjectGroups, key: (typeof OBJECT_KINDS)[number]["key"]) {
-  if (key === "tables") {
-    return groups.tables.map((name) => ({ name, label: name, materialized: false }));
-  }
-  if (key === "views") {
-    return groups.views.map((view) => ({
-      name: view.name,
-      label: view.name,
-      materialized: view.materialized,
-    }));
-  }
-  return groups[key].map((entry) => ({
-    name: entry.name,
-    label: routineLabel(entry),
-    materialized: false,
-  }));
-}
-
 function tableMenu(target: string, db: string, schema: string | null, table: string) {
   const ref = { schema, table };
   const flow = (action: TableAction) => (close: () => void) => (
@@ -455,7 +429,7 @@ function Objects({
   return (
     <Level query={query} data={query.data}>
       {(groups) => {
-        const kinds = OBJECT_KINDS.filter((kind) => groups[kind.key].length > 0);
+        const kinds = OBJECT_GROUPS.filter((kind) => groups[kind.key].length > 0);
         if (kinds.length === 0) return <TreeEmpty>Empty.</TreeEmpty>;
         return kinds.map((kind) => (
           <TreeNode
@@ -465,17 +439,13 @@ function Objects({
             hint={groups[kind.key].length}
             expandable
           >
-            {objectEntries(groups, kind.key).map((entry) => (
+            {objectEntries(groups, kind.key, { target, db, schema }).map((entry) => (
               <TreeNode
-                key={entry.label}
-                id={nodeId([...base, kind.key, entry.label])}
+                key={entry.key}
+                id={nodeId([...base, kind.key, entry.key])}
                 label={entry.label}
                 hint={entry.materialized ? "materialized" : undefined}
-                href={
-                  kind.key === "tables" || kind.key === "views"
-                    ? tableHref(target, db, schema, entry.name)
-                    : undefined
-                }
+                href={entry.href}
                 expandable={false}
                 menu={
                   kind.key === "tables" && !readOnly

@@ -1,5 +1,5 @@
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
-import { Link, Route, Switch, useLocation } from "wouter";
+import { Link, Route, Switch, useLocation, useSearch } from "wouter";
 import { ApiError } from "./api/client.ts";
 import { useDockerStatus, useHealth } from "./api/status.ts";
 import {
@@ -14,6 +14,8 @@ import { Sidebar } from "./features/explorer/Sidebar.tsx";
 import { HomeScreen } from "./features/instances/HomeScreen.tsx";
 import { InstanceScreen } from "./features/instances/InstanceScreen.tsx";
 import { NewInstanceScreen } from "./features/instances/NewInstanceScreen.tsx";
+import { RoutineScreen } from "./features/routines/RoutineScreen.tsx";
+import { ViewScreen } from "./features/routines/ViewScreen.tsx";
 import { CreateTableScreen } from "./features/schema/CreateTableScreen.tsx";
 import { StatusScreen } from "./features/status/StatusScreen.tsx";
 import { shellView } from "./features/status/shell.ts";
@@ -45,7 +47,12 @@ export function App() {
   useLocation();
   const route = parseExplorerPath(window.location.pathname);
   const fullWidth =
-    appView && (route?.kind === "table" || route?.kind === "editor" || route?.kind === "new-table");
+    appView &&
+    (route?.kind === "table" ||
+      route?.kind === "view" ||
+      route?.kind === "routine" ||
+      route?.kind === "editor" ||
+      route?.kind === "new-table");
   const width = fullWidth ? "max-w-none" : appView ? "max-w-7xl" : "max-w-5xl";
 
   return (
@@ -111,8 +118,10 @@ export function App() {
 
 function ExplorerScreen() {
   // Subscribe to navigation, but parse the raw pathname: wouter's location is already decoded.
+  // The search carries a routine's `?args=`, which tells PostgreSQL overloads apart.
   useLocation();
-  const path = parseExplorerPath(window.location.pathname);
+  useSearch();
+  const path = parseExplorerPath(window.location.pathname + window.location.search);
   if (path === null) return <NotFound />;
   switch (path.kind) {
     case "target":
@@ -131,6 +140,29 @@ function ExplorerScreen() {
           table={path.table}
         />
       );
+    case "view":
+      return (
+        <ViewScreen
+          key={JSON.stringify([path.target, path.db, path.schema, path.name])}
+          target={path.target}
+          db={path.db}
+          schema={path.schema}
+          name={path.name}
+        />
+      );
+    case "routine":
+      return (
+        <RoutineScreen
+          key={JSON.stringify([path.target, path.db, path.ref])}
+          target={path.target}
+          db={path.db}
+          routine={path.ref}
+        />
+      );
+    // The definition editor comes with its own screen in a later step.
+    case "definition-new":
+    case "definition-edit":
+      return <NotFound />;
     case "new-table":
       return (
         <CreateTableScreen
