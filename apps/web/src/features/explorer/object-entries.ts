@@ -18,6 +18,8 @@ export interface ObjectEntry {
   /** PostgreSQL identity arguments of a routine; null otherwise. */
   args: string | null;
   materialized: boolean;
+  /** A PostgreSQL trigger function: it belongs to its triggers, so menus don't edit or drop it. */
+  trigger: boolean;
   href: string;
 }
 
@@ -40,6 +42,7 @@ export function objectEntries(
       label: name,
       args: null,
       materialized: false,
+      trigger: false,
       href: tableHref(target, db, schema, name),
     }));
   }
@@ -50,6 +53,7 @@ export function objectEntries(
       label: view.name,
       args: null,
       materialized: view.materialized,
+      trigger: false,
       href: viewHref(target, db, schema, view.name),
     }));
   }
@@ -60,6 +64,7 @@ export function objectEntries(
     label: routineLabel(entry),
     args: entry.args,
     materialized: false,
+    trigger: entry.trigger,
     href: routineHref(target, db, schema, { schema, kind, name: entry.name, args: entry.args }),
   }));
 }

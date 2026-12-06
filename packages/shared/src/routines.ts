@@ -20,7 +20,12 @@ export const routineKindSchema = z.enum(["procedure", "function"]);
 export type RoutineKind = z.infer<typeof routineKindSchema>;
 
 export const routineEntrySchema = z
-  .object({ name: z.string(), args: z.string().nullable() })
+  .object({
+    name: z.string(),
+    args: z.string().nullable(),
+    /** A PostgreSQL function that returns `trigger`; always false on MySQL. */
+    trigger: z.boolean(),
+  })
   .strict();
 export type RoutineEntry = z.infer<typeof routineEntrySchema>;
 
@@ -28,7 +33,7 @@ export const viewEntrySchema = z.object({ name: z.string(), materialized: z.bool
 export type ViewEntry = z.infer<typeof viewEntrySchema>;
 
 /** `name`, or `name(args)` when the engine reports identity arguments. */
-export function routineLabel(entry: RoutineEntry): string {
+export function routineLabel(entry: Pick<RoutineEntry, "name" | "args">): string {
   return entry.args === null ? entry.name : `${entry.name}(${entry.args})`;
 }
 

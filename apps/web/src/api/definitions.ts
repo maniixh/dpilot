@@ -91,6 +91,35 @@ export const definitionKeys = {
     [...definitionKeys.all(target, db), "statement", request] as const,
 };
 
+/** Null schema or args in a key ("the default", "the only one") can name the dropped object. */
+const sameOrUnset = (key: unknown, value: string | null) =>
+  key === null || value === null || key === value;
+
+/**
+ * Matches the details queries of the object a drop removes. They are forgotten rather than
+ * refetched, so the screen still showing the object doesn't ask for it once it's gone.
+ */
+export function droppedObjectKey(target: string, db: string, request: DefinitionOpRequest) {
+  const all = definitionKeys.all(target, db);
+  const at = all.length;
+  return (key: readonly unknown[]): boolean => {
+    if (request.op !== "drop" || request.name === null) return false;
+    if (all.some((part, index) => key[index] !== part)) return false;
+    const isView = request.kind === "view" || request.kind === "materialized_view";
+    if (isView) {
+      const [kind, schema, name] = key.slice(at);
+      return kind === "view" && sameOrUnset(schema, request.schema) && name === request.name;
+    }
+    return (
+      key[at] === "routine" &&
+      sameOrUnset(key[at + 1], request.schema) &&
+      key[at + 2] === request.kind &&
+      key[at + 3] === request.name &&
+      sameOrUnset(key[at + 4], request.args)
+    );
+  };
+}
+
 export function useView(target: string, db: string, ref: TableRef) {
   return useQuery({
     queryKey: definitionKeys.view(target, db, ref),
@@ -160,6 +189,10 @@ export function useDefinitionApply(target: string, db: string) {
   return useMutation({
     mutationFn: (request: DefinitionOpRequest) =>
       definitionRequests.definitionApply(target, db, request),
+    onSuccess: (_result, request) => {
+      const dropped = droppedObjectKey(target, db, request);
+      client.removeQueries({ predicate: (query) => dropped(query.queryKey) });
+    },
     onSettled: () => refreshDatabase(client, target, db),
   });
 }

@@ -8,10 +8,10 @@ const groups: ObjectGroups = {
     { name: "recent", materialized: false },
     { name: "totals", materialized: true },
   ],
-  procedures: [{ name: "archive", args: null }],
+  procedures: [{ name: "archive", args: null, trigger: false }],
   functions: [
-    { name: "price", args: "integer" },
-    { name: "price", args: "integer, text" },
+    { name: "price", args: "integer", trigger: false },
+    { name: "price", args: "integer, text", trigger: false },
   ],
 };
 
@@ -34,6 +34,7 @@ describe("object entries", () => {
         label: "orders",
         args: null,
         materialized: false,
+        trigger: false,
         href: "/c/s.app/db/shop/schema/public/table/orders",
       },
     ]);
@@ -49,6 +50,7 @@ describe("object entries", () => {
         label: "price(integer)",
         args: "integer",
         materialized: false,
+        trigger: false,
         href: "/c/s.app/db/shop/schema/public/routine/function/price?args=integer",
       },
       {
@@ -57,6 +59,7 @@ describe("object entries", () => {
         label: "price(integer, text)",
         args: "integer, text",
         materialized: false,
+        trigger: false,
         href: "/c/s.app/db/shop/schema/public/routine/function/price?args=integer%2C%20text",
       },
     ]);
@@ -67,8 +70,17 @@ describe("object entries", () => {
         label: "archive",
         args: null,
         materialized: false,
+        trigger: false,
         href: "/c/s.app/db/shop/routine/procedure/archive",
       },
+    ]);
+  });
+
+  test("marks trigger functions, which the menus leave alone", () => {
+    const withTrigger = { ...groups, functions: [{ name: "touch", args: "", trigger: true }] };
+    const place = { target: "s.app", db: "shop", schema: "public" };
+    expect(objectEntries(withTrigger, "functions", place).map((entry) => entry.trigger)).toEqual([
+      true,
     ]);
   });
 });

@@ -483,14 +483,17 @@ function tableMenu(target: string, db: string, schema: string | null, table: str
   };
 }
 
-/** Edit and Drop… for a view or routine in the tree; null for tables, which have their own. */
+/**
+ * Edit and Drop… for a view or routine in the tree. None for tables, which have their own, or for
+ * trigger functions, which belong to their triggers.
+ */
 function definitionMenu(
   engine: EngineId,
   place: { target: string; db: string; schema: string | null },
   group: ObjectGroupKey,
   entry: ObjectEntry,
 ): { subject: string; items: RowMenuItem[] } | undefined {
-  if (group === "tables") return undefined;
+  if (group === "tables" || entry.trigger) return undefined;
   const kind =
     group === "views"
       ? entry.materialized

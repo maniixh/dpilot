@@ -239,12 +239,13 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
 
     test(`${fixture.engine} lists the table, view, procedure and function`, async () => {
       const adapter = adapterFor(config());
+      const pg = fixture.engine === "postgres";
       try {
         expect(await adapter.objects("app", schema)).toEqual({
           tables: ["orders"],
           views: [{ name: "order_ids", materialized: false }],
-          procedures: [{ name: "touch_orders", args: fixture.engine === "postgres" ? "" : null }],
-          functions: [{ name: "one", args: fixture.engine === "postgres" ? "" : null }],
+          procedures: [{ name: "touch_orders", args: pg ? "" : null, trigger: false }],
+          functions: [{ name: "one", args: pg ? "" : null, trigger: false }],
         });
       } finally {
         await adapter.close();

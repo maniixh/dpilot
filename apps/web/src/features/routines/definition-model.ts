@@ -49,6 +49,31 @@ export function definitionRequest(input: DefinitionOp): DefinitionOpRequest {
   return { op: input.op, kind, schema, name, args, text, version: input.version, confirmed: false };
 }
 
+/** An object's definition as the editor loaded it: the text and the version it belongs to. */
+export interface LoadedDefinition {
+  text: string;
+  version: string;
+  /** The replace request for edited text, always carrying the version loaded with `text`. */
+  request: (edited: string) => DefinitionOpRequest;
+}
+
+/**
+ * Freezes the text and version together. The screen's query refetches in the background (on
+ * focus, after other changes), and sending a newer version with older text would overwrite a
+ * change made elsewhere instead of failing as stale.
+ */
+export function loadDefinition(
+  object: DefinitionObject,
+  text: string,
+  version: string,
+): LoadedDefinition {
+  return {
+    text,
+    version,
+    request: (edited) => definitionRequest({ op: "replace", object, text: edited, version }),
+  };
+}
+
 /**
  * Null args mean "the only one", so they match any overload of the name. A PostgreSQL path
  * without a schema is in the default one, so it matches any schema the same way.

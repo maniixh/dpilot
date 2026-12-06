@@ -21,7 +21,8 @@ const RELATIONS_SQL = `SELECT c.relname AS name, c.relkind::text AS kind
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm') ORDER BY c.relname`;
 const ROUTINES_SQL = `SELECT p.proname AS name, p.prokind::text AS kind,
-    pg_get_function_identity_arguments(p.oid) AS args
+    pg_get_function_identity_arguments(p.oid) AS args,
+    p.prorettype = 'trigger'::regtype AS trigger
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = $1 AND p.prokind IN ('f', 'p')
     AND NOT EXISTS (
@@ -45,7 +46,7 @@ const variableRow = z.object({
 const databaseRow = z.object({ name: textish, browsable: z.boolean() });
 const schemaRow = z.object({ name: textish });
 const objectRow = z.object({ name: textish, kind: textish });
-const routineRow = z.object({ name: textish, kind: textish, args: textish });
+const routineRow = z.object({ name: textish, kind: textish, args: textish, trigger: z.boolean() });
 
 /** Postgres sessions are bound to one database, so the adapter keeps one client per database. */
 export function createPostgresAdapter(
@@ -118,7 +119,9 @@ export function createPostgresAdapter(
         const names = (kinds: string[]) =>
           relations.filter((row) => kinds.includes(row.kind)).map((row) => row.name);
         const entries = (kind: string) =>
-          routines.filter((row) => row.kind === kind).map(({ name, args }) => ({ name, args }));
+          routines
+            .filter((row) => row.kind === kind)
+            .map(({ name, args, trigger }) => ({ name, args, trigger }));
         return {
           tables: names(["r", "p"]),
           views: relations

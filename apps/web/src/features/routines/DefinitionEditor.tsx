@@ -26,6 +26,8 @@ import {
   DEFINITION_LABELS,
   type DefinitionObject,
   definitionRequest,
+  type LoadedDefinition,
+  loadDefinition,
   objectLabel,
 } from "./definition-model.ts";
 import { TargetStatus } from "./TargetStatus.tsx";
@@ -110,9 +112,16 @@ function NewDefinition(props: DefinitionEditorScreenProps & { engine: EngineId }
     [dialect, kind, db, schema],
   );
   if (template === null) return <Refusal>MySQL and MariaDB have no materialized views.</Refusal>;
-  const version = info.data?.version;
-  if (kind === "procedure" && version !== undefined) {
-    if (!newDefinitionKinds(engine, version).includes("procedure")) {
+  // PostgreSQL has procedures from 11, so a procedure waits for the server's version.
+  if (kind === "procedure" && engine === "postgres") {
+    if (info.data === undefined) {
+      return info.isPending ? (
+        <p className="text-slate">Loading…</p>
+      ) : (
+        <ErrorLine error={info.error} onRetry={() => void info.refetch()} />
+      );
+    }
+    if (!newDefinitionKinds(engine, info.data.version).includes("procedure")) {
       return <Refusal>Procedures need PostgreSQL 11 or later. Create a function instead.</Refusal>;
     }
   }
@@ -122,9 +131,11 @@ function NewDefinition(props: DefinitionEditorScreenProps & { engine: EngineId }
       target={target}
       db={db}
       dialect={dialect}
-      initial={template}
+      load={() => ({
+        text: template,
+        request: (text) => definitionRequest({ op: "create", kind, schema, text }),
+      })}
       editing={null}
-      toRequest={(text) => definitionRequest({ op: "create", kind, schema, text })}
       applyLabel={`Create ${label}`}
       back={databaseHref(target, db)}
       after={databaseHref(target, db)}
@@ -164,16 +175,15 @@ function EditView(props: DefinitionEditorScreenProps & { name: string; engine: E
     name: details.ref.table,
     args: null,
   };
-  const { version } = details;
+  const { definition, version } = details;
   return (
     <DefinitionForm
       key={generation}
       target={target}
       db={db}
       dialect={dialectOf(engine)}
-      initial={details.definition}
+      load={() => loadDefinition(object, definition, version)}
       editing={object}
-      toRequest={(text) => definitionRequest({ op: "replace", object, text, version })}
       back={viewHref(target, db, schema, name)}
       after={viewHref(target, db, schema, name, "definition")}
       onReload={reload}
@@ -220,7 +230,7 @@ function EditRoutine(
     );
   }
   const object: DefinitionObject = { target, db, ...details.ref };
-  const { version } = details;
+  const { definition, version } = details;
   const label = DEFINITION_LABELS[kind];
   const screen = (tab?: "definition") => routineHref(target, db, schema, details.ref, tab);
   return (
@@ -229,9 +239,8 @@ function EditRoutine(
       target={target}
       db={db}
       dialect={dialect}
-      initial={details.definition}
+      load={() => loadDefinition(object, definition, version)}
       editing={object}
-      toRequest={(text) => definitionRequest({ op: "replace", object, text, version })}
       back={screen()}
       after={screen("definition")}
       onReload={reload}
@@ -260,11 +269,14 @@ interface DefinitionFormProps {
   target: string;
   db: string;
   dialect: Dialect;
-  /** The text the editor opens with; later changes to it are ignored until a remount. */
-  initial: string;
+  /**
+   * Called once, when the form mounts: the text to open with and the request builder for it. For
+   * an edit it holds the version loaded with that text, so a refetch in the background can't pair
+   * a newer version with older text. Reload remounts the form to take the latest.
+   */
+  load: () => Pick<LoadedDefinition, "text" | "request">;
   /** The object being replaced, or null for a create. */
   editing: DefinitionObject | null;
-  toRequest: (text: string) => DefinitionOpRequest;
   applyLabel?: string;
   /** Where Discard goes. */
   back: string;
@@ -277,7 +289,8 @@ interface DefinitionFormProps {
 
 function DefinitionForm(props: DefinitionFormProps) {
   const { target, db, dialect, editing } = props;
-  const [base] = useState(props.initial);
+  const [loaded] = useState(props.load);
+  const base = loaded.text;
   const [text, setText] = useState(base);
   const [review, setReview] = useState<DefinitionOpRequest | null>(null);
   const [stale, setStale] = useState<string | null>(null);
@@ -327,7 +340,7 @@ function DefinitionForm(props: DefinitionFormProps) {
           <button
             type="button"
             disabled={empty || stale !== null}
-            onClick={() => setReview(props.toRequest(text))}
+            onClick={() => setReview(loaded.request(text))}
             className={buttonClass.primary}
           >
             Preview

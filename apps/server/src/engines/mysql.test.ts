@@ -42,8 +42,8 @@ test("groups tables, views and routines", async () => {
   expect(groups).toEqual({
     tables: ["orders"],
     views: [{ name: "totals", materialized: false }],
-    procedures: [{ name: "refresh", args: null }],
-    functions: [{ name: "tax", args: null }],
+    procedures: [{ name: "refresh", args: null, trigger: false }],
+    functions: [{ name: "tax", args: null, trigger: false }],
   });
 });
 

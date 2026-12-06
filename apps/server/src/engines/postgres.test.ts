@@ -71,8 +71,9 @@ test("groups tables, views and routines in a schema", async () => {
     { name: "cache", kind: "m" },
   ]);
   sql.respond(/pg_proc/, [
-    { name: "tax", kind: "f", args: "amount numeric" },
-    { name: "refresh", kind: "p", args: "" },
+    { name: "tax", kind: "f", args: "amount numeric", trigger: false },
+    { name: "touch", kind: "f", args: "", trigger: true },
+    { name: "refresh", kind: "p", args: "", trigger: false },
   ]);
   const groups = await createPostgresAdapter(config, sql.factory, ctx).objects("app", "sales");
   expect(groups).toEqual({
@@ -81,9 +82,14 @@ test("groups tables, views and routines in a schema", async () => {
       { name: "totals", materialized: false },
       { name: "cache", materialized: true },
     ],
-    procedures: [{ name: "refresh", args: "" }],
-    functions: [{ name: "tax", args: "amount numeric" }],
+    procedures: [{ name: "refresh", args: "", trigger: false }],
+    functions: [
+      { name: "tax", args: "amount numeric", trigger: false },
+      { name: "touch", args: "", trigger: true },
+    ],
   });
+  const text = sql.calls.find((call) => /pg_proc/.test(call.text))?.text ?? "";
+  expect(text).toContain("p.prorettype = 'trigger'::regtype");
   for (const call of sql.calls) expect(call.params).toEqual(["sales"]);
 });
 
@@ -101,13 +107,13 @@ test("flags materialized views", async () => {
 
 test("lists PostgreSQL overloads separately with identity arguments", async () => {
   sql.respond(/pg_proc/, [
-    { name: "tax", kind: "f", args: "amount numeric" },
-    { name: "tax", kind: "f", args: "amount numeric, rate numeric" },
+    { name: "tax", kind: "f", args: "amount numeric", trigger: false },
+    { name: "tax", kind: "f", args: "amount numeric, rate numeric", trigger: false },
   ]);
   const groups = await createPostgresAdapter(config, sql.factory, ctx).objects("app", null);
   expect(groups.functions).toEqual([
-    { name: "tax", args: "amount numeric" },
-    { name: "tax", args: "amount numeric, rate numeric" },
+    { name: "tax", args: "amount numeric", trigger: false },
+    { name: "tax", args: "amount numeric, rate numeric", trigger: false },
   ]);
   const text = sql.calls.find((call) => /pg_proc/.test(call.text))?.text ?? "";
   expect(text).toContain("pg_get_function_identity_arguments(p.oid)");

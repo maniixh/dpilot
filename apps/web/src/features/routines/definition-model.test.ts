@@ -4,6 +4,7 @@ import {
   type DefinitionObject,
   definitionRequest,
   dropRedirect,
+  loadDefinition,
   objectLabel,
 } from "./definition-model.ts";
 
@@ -57,6 +58,14 @@ describe("definition model", () => {
       version: null,
       confirmed: false,
     });
+  });
+
+  test("a replace sends the version that was loaded with the text", () => {
+    const loaded = loadDefinition(fn, "CREATE FUNCTION old", "v1");
+    // The object changed elsewhere and the screen refetched; the form still holds v1's text.
+    const request = loaded.request("CREATE FUNCTION mine");
+    expect(request).toMatchObject({ op: "replace", text: "CREATE FUNCTION mine", version: "v1" });
+    expect(loaded.text).toBe("CREATE FUNCTION old");
   });
 
   test("a drop leaves the dropped object's screens for the database page", () => {
