@@ -649,4 +649,9 @@ PostgreSQL templates are schema-qualified. MySQL templates use `BEGIN … END` w
 
 ## Notes
 
-- Task 1 spike result: _(fill in)_.
+- Task 1 spike result: Bun.SQL (reserved connection, `.values()`) exposes every result set of
+  a MySQL 8.4 and MariaDB 11 `CALL`. The result is an outer array of per-set arrays, each with
+  its own `columns`, followed by an empty trailing OK-packet entry; the outer array has no
+  `columns` (a single-result statement always has one). `SELECT @o` after the `CALL` returns
+  the OUT value and the reserved connection stays usable. So Bun.SQL stays and `mysql2` is not
+  added; `toSqlResults` in `engines/bun-sql.ts` maps this shape and drops the trailing entry.
