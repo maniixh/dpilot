@@ -91,6 +91,19 @@ END`;
     expect(check(text, "mysql", "procedure").name).toBe("p");
   });
 
+  test("a MySQL body after RETURNS and characteristics, and a handler block", () => {
+    const text = `CREATE FUNCTION f(a INT) RETURNS VARCHAR(10) CHARACTER SET utf8mb4 DETERMINISTIC
+COMMENT 'x' SQL SECURITY INVOKER
+BEGIN
+  DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN SET @a = 1; SET @b = 2; END;
+  SET @c = 3;
+  RETURN 'x';
+END`;
+    expect(check(text, "mysql", "function").name).toBe("f");
+    const labelled = "CREATE PROCEDURE p() lbl: BEGIN SELECT 1; SELECT 2; END lbl";
+    expect(check(labelled, "mysql", "procedure").name).toBe("p");
+  });
+
   test("a MySQL function", () => {
     const text = "CREATE FUNCTION f(a INT) RETURNS INT DETERMINISTIC RETURN a + 1";
     expect(check(text, "mysql", "function")).toMatchObject({ kind: "function", name: "f" });
@@ -158,6 +171,23 @@ describe("checkDefinition rejects", () => {
       () => check("CREATE VIEW public.v AS SELECT 1; DROP TABLE t", "postgres", "view"),
       /one statement/,
     );
+  });
+
+  test("a second statement hidden behind a non-reserved word used as a name", () => {
+    const smuggled = [
+      "CREATE PROCEDURE p() SELECT 1 AS begin; DROP TABLE t",
+      "CREATE PROCEDURE p() SELECT 1 AS begin; DROP TABLE t; SELECT 1 AS end",
+      "CREATE PROCEDURE p(IN begin INT) SELECT 1; DROP TABLE t",
+      "CREATE PROCEDURE p() SELECT 1 begin; DROP TABLE t",
+    ];
+    for (const text of smuggled) rejects(() => check(text, "mysql", "procedure"), /one statement/);
+    const postgres = [
+      "CREATE FUNCTION public.f(begin int) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; DROP TABLE t",
+      "CREATE FUNCTION public.f(loop int) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; DROP TABLE t",
+      "CREATE FUNCTION public.f(begin atomic) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; DROP TABLE t",
+      "CREATE FUNCTION public.f(while int) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; DROP TABLE t; SELECT 1 AS end",
+    ];
+    for (const text of postgres) rejects(() => check(text, "postgres", "function"), /one statement/);
   });
 
   test("empty text", () => {

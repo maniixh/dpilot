@@ -63,33 +63,151 @@ function singleStatement(
     return { source, tokens: tokenize(source, dialect).filter(significant) };
   }
   const tokens = tokenize(text, dialect).filter(significant);
+  const end = dialect === "mysql" ? mysqlStatementEnd(tokens) : postgresStatementEnd(tokens);
+  return { source: text, tokens: tokens.slice(0, end) };
+}
+
+function tooMany(): SchemaError {
+  return invalid("Write exactly one statement; this has more.");
+}
+
+/** A depth-0 semicolon may only be followed by more semicolons. */
+function endAt(tokens: Token[], at: number): number {
+  if (tokens.slice(at).some((rest) => !isPunct(rest, ";"))) throw tooMany();
+  return at;
+}
+
+/**
+ * PostgreSQL has one block outside a dollar-quoted body: the SQL-standard `BEGIN ATOMIC … END`
+ * of a function or procedure. Only that opens a block (outside parentheses, where a parameter
+ * could be named `begin`), plus `CASE`, which is reserved. Everything else counts at face value.
+ */
+function postgresStatementEnd(tokens: Token[]): number {
   let depth = 0;
-  let end = tokens.length;
+  let parens = 0;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token === undefined) continue;
-    if (isPunct(token, ";") && depth === 0) {
-      if (tokens.slice(i).some((rest) => !isPunct(rest, ";"))) {
-        throw invalid("Write exactly one statement; this has more.");
-      }
-      end = i;
-      break;
+    if (isPunct(token, "(")) parens += 1;
+    else if (isPunct(token, ")")) parens = Math.max(0, parens - 1);
+    else if (isPunct(token, ";") && depth === 0) return endAt(tokens, i);
+    else if (isWord(token, "BEGIN") && isWord(tokens[i + 1], "ATOMIC") && parens === 0) depth += 1;
+    else if (isWord(token, "CASE") && depth > 0) depth += 1;
+    else if (isWord(token, "END") && depth > 0) {
+      depth -= 1;
+      if (isWord(tokens[i + 1], "CASE")) i += 1;
+    }
+  }
+  return tokens.length;
+}
+
+const CHARACTERISTIC_STARTS = new Set(["LANGUAGE", "NOT", "DETERMINISTIC", "CONTAINS", "NO"]);
+const TYPE_WORDS = new Set(["UNSIGNED", "SIGNED", "ZEROFILL", "VARYING", "PRECISION", "BINARY"]);
+
+function skipParens(tokens: Token[], from: number): number {
+  let depth = 0;
+  for (let i = from; i < tokens.length; i++) {
+    if (isPunct(tokens[i], "(")) depth += 1;
+    else if (isPunct(tokens[i], ")") && --depth === 0) return i + 1;
+  }
+  return tokens.length;
+}
+
+/** After `RETURNS`: the type, with its length and character set clauses. */
+function skipReturnsType(tokens: Token[], from: number): number {
+  let i = from + 1;
+  if (isPunct(tokens[i], "(")) i = skipParens(tokens, i);
+  for (;;) {
+    const current = tokens[i];
+    const word = current?.kind === "word" ? current.text.toUpperCase() : "";
+    if (TYPE_WORDS.has(word)) i += 1;
+    else if (word === "CHARSET" || word === "COLLATE") i += 2;
+    else if (word === "CHARACTER" && isWord(tokens[i + 1], "SET")) i += 3;
+    else return i;
+  }
+}
+
+/**
+ * Index of the first token of a MySQL routine's body: after the parameter list and the
+ * characteristics (`RETURNS`, `LANGUAGE`, `[NOT] DETERMINISTIC`, data access, `SQL SECURITY`,
+ * `COMMENT`). If the header is not recognised, nothing counts as the start, so a compound
+ * body is refused rather than guessed at.
+ */
+function mysqlBodyStart(tokens: Token[]): number {
+  const open = tokens.findIndex((token) => isPunct(token, "("));
+  if (open < 0) return -1;
+  let i = skipParens(tokens, open);
+  for (;;) {
+    const token = tokens[i];
+    const word = token?.kind === "word" ? token.text.toUpperCase() : "";
+    if (word === "RETURNS") i = skipReturnsType(tokens, i + 1);
+    else if (word === "NOT" || word === "DETERMINISTIC") i += 1;
+    else if (CHARACTERISTIC_STARTS.has(word)) i += 2;
+    else if (word === "READS" || word === "MODIFIES") i += 3;
+    else if (word === "SQL" && isWord(tokens[i + 1], "SECURITY")) i += 3;
+    else if (word === "COMMENT") i += 2;
+    else return i;
+  }
+}
+
+const STATEMENT_LEADS = new Set(["THEN", "ELSE", "DO", "LOOP", "REPEAT", "BEGIN"]);
+
+/**
+ * MySQL blocks. `begin` is not reserved, so it can be an alias or a parameter name; counting it
+ * anywhere would let a `;` hide inside a block that never opens. A block keyword therefore opens
+ * one only where a statement can start: the routine body's first token, or after `;`, a label's
+ * `:`, THEN, ELSE, DO, LOOP, REPEAT, BEGIN, or the handler clause of a `DECLARE … HANDLER`.
+ * `CASE` is reserved and also an expression, so it always opens. A stray `END` can only close
+ * early, which makes a compound body refused, never accepted.
+ */
+function mysqlStatementEnd(tokens: Token[]): number {
+  const bodyStart = mysqlBodyStart(tokens);
+  let depth = 0;
+  let declaring = false;
+  let handler = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === undefined) continue;
+    if (isPunct(token, ";")) {
+      if (depth === 0) return endAt(tokens, i);
+      declaring = false;
+      handler = false;
+      continue;
     }
     if (token.kind !== "word") continue;
     const word = token.text.toUpperCase();
-    const next = tokens[i + 1];
+    const prev = tokens[i - 1];
+    const lead =
+      i === bodyStart ||
+      isPunct(prev, ";") ||
+      isPunct(prev, ":") ||
+      (prev?.kind === "word" && STATEMENT_LEADS.has(prev.text.toUpperCase())) ||
+      (handler && !isPunct(prev, ",") && !isWord(prev, "FOR"));
     if (word === "END") {
       depth = Math.max(0, depth - 1);
+      const next = tokens[i + 1];
       if (next?.kind === "word" && CLOSERS.has(next.text.toUpperCase())) i += 1;
-    } else if (word === "BEGIN" || word === "CASE" || word === "LOOP" || word === "WHILE") {
+    } else if (word === "CASE") {
       depth += 1;
-    } else if (word === "REPEAT" && !isPunct(next, "(")) {
+    } else if (word === "DECLARE" && depth > 0 && lead) {
+      declaring = true;
+    } else if (word === "HANDLER" && declaring) {
+      handler = true;
+    } else if (lead && word === "BEGIN") {
       depth += 1;
-    } else if (word === "IF" && opensIf(tokens, i)) {
+      handler = false;
+    } else if (lead && (word === "LOOP" || word === "WHILE")) {
       depth += 1;
+      handler = false;
+    } else if (lead && word === "REPEAT" && !isPunct(tokens[i + 1], "(")) {
+      depth += 1;
+      handler = false;
+    } else if (lead && word === "IF" && opensIf(tokens, i)) {
+      depth += 1;
+      handler = false;
     }
   }
-  return { source: text, tokens: tokens.slice(0, end) };
+  return tokens.length;
 }
 
 /** `IF` opens a block when `THEN` follows before the statement ends; `IF(a, b, c)` does not. */
