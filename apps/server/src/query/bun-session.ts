@@ -1,6 +1,6 @@
 import { SQL } from "bun";
 import type { ConnectionConfig } from "../connections/types.ts";
-import { sqlOptions, toSqlResult } from "../engines/bun-sql.ts";
+import { sqlOptions, toSqlResult, toSqlResults } from "../engines/bun-sql.ts";
 import type { SqlResult } from "../engines/types.ts";
 import type { SqlSession, SqlSessionFactory } from "./types.ts";
 
@@ -54,13 +54,13 @@ class BunSession implements SqlSession {
     private readonly database: string | null,
   ) {}
 
-  async execute(text: string): Promise<SqlResult> {
+  async execute(text: string): Promise<SqlResult[]> {
     // A cancel signal still travelling could otherwise hit this statement.
     if (this.pendingCancel !== null) await this.pendingCancel.catch(() => undefined);
     const query = this.reserved.unsafe(text);
     this.running = true;
     try {
-      return toSqlResult(await query.values());
+      return toSqlResults(await query.values());
     } finally {
       this.running = false;
     }

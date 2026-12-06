@@ -17,7 +17,13 @@ export const queryRequestSchema = z
   .strict();
 export type QueryRequest = z.infer<typeof queryRequestSchema>;
 
-export type StatementOutcome = { index: number; sql: string; durationMs: number } & (
+export type StatementOutcome = {
+  index: number;
+  /** 0-based result set within the statement; 0 unless a `CALL` returned several. */
+  resultSet: number;
+  sql: string;
+  durationMs: number;
+} & (
   | {
       kind: "rows";
       columns: { name: string; kind: ColumnKind }[];

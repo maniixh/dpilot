@@ -86,6 +86,21 @@ export function toSqlResult(result: unknown): SqlResult {
   };
 }
 
+/**
+ * Maps the result of `.values()` to every result set of the statement. A `CALL` that returns
+ * result sets comes back as an array of per-set arrays (each carrying its own `columns`) with
+ * no `columns` on the outer array; everything else is a single result. The empty OK packet
+ * that trails a `CALL`'s result sets is dropped.
+ */
+export function toSqlResults(result: unknown): SqlResult[] {
+  const multi = Array.isArray(result) && (result as { columns?: unknown }).columns === undefined;
+  if (!multi) return [toSqlResult(result)];
+  const sets = (result as unknown[]).map(toSqlResult);
+  const last = sets[sets.length - 1];
+  if (sets.length > 1 && last !== undefined && last.columns.length === 0) sets.pop();
+  return sets.length === 0 ? [toSqlResult(undefined)] : sets;
+}
+
 function statements(runner: Runner): SqlTransaction {
   return {
     async query(text, params = []) {

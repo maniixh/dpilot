@@ -4,7 +4,8 @@ import type { SqlResult } from "../engines/types.ts";
 
 /** One pinned connection: session state (`USE`, `SET`, transactions) persists across runs. */
 export interface SqlSession {
-  execute(text: string): Promise<SqlResult>;
+  /** Every result set the statement produced (a `CALL` can return several); at least one. */
+  execute(text: string): Promise<SqlResult[]>;
   /** Stops the statement in flight, if any; resolves once the server has acted on it. */
   cancel(): Promise<void>;
   close(): Promise<void>;

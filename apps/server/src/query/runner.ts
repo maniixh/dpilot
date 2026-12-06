@@ -84,7 +84,7 @@ class OutcomeWindow {
 }
 
 function toOutcome(
-  base: { index: number; sql: string; durationMs: number },
+  base: { index: number; resultSet: number; sql: string; durationMs: number },
   result: SqlResult,
   maxRows: number,
 ): Outcome {
@@ -107,13 +107,13 @@ async function executeOne(
   session: SqlSession,
   text: string,
   options: RunOptions,
-): Promise<SqlResult> {
+): Promise<SqlResult[]> {
   if (!options.readOnly) return session.execute(text);
   await session.execute(READ_ONLY_BEGIN[options.dialect]);
   let failure: { error: unknown } | null = null;
-  let result: SqlResult | null = null;
+  let results: SqlResult[] | null = null;
   try {
-    result = await session.execute(text);
+    results = await session.execute(text);
   } catch (error) {
     failure = { error };
   }
@@ -123,7 +123,7 @@ async function executeOne(
     failure ??= { error };
   }
   if (failure !== null) throw failure.error;
-  return result as SqlResult;
+  return results as SqlResult[];
 }
 
 export function refuseNonReads(statements: SqlStatement[], dialect: Dialect): void {
@@ -158,11 +158,14 @@ export async function runScript(
     });
     summary.statements += 1;
     try {
-      const result = await executeOne(session, statement.text, options);
-      const outcome = toOutcome(base(), result, options.maxRows);
+      const results = await executeOne(session, statement.text, options);
+      const common = base();
       summary.succeeded += 1;
-      if (outcome.kind === "affected") summary.affected += outcome.affected;
-      window.add(outcome);
+      for (const [resultSet, result] of results.entries()) {
+        const outcome = toOutcome({ ...common, resultSet }, result, options.maxRows);
+        if (outcome.kind === "affected") summary.affected += outcome.affected;
+        window.add(outcome);
+      }
       if (options.isCancelled()) {
         stopped = "cancelled";
         break;
@@ -171,7 +174,13 @@ export async function runScript(
       const lost = isConnectionLost(error);
       if (lost) options.onConnectionLost?.();
       const message = lost ? `${errorMessage(error)}. ${LOST_NOTE}` : errorMessage(error);
-      window.add({ ...base(), kind: "error", message, position: errorPosition(error) });
+      window.add({
+        ...base(),
+        resultSet: 0,
+        kind: "error",
+        message,
+        position: errorPosition(error),
+      });
       stopped = options.isCancelled() ? "cancelled" : "error";
       break;
     }

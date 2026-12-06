@@ -14,6 +14,7 @@ import {
   gapLabel,
   isBusy,
   markCancelling,
+  outcomeKey,
   outcomeTitle,
   planFileRun,
   type RunPhase,
@@ -28,9 +29,10 @@ const NEXT_ID = "22222222-2222-4222-8222-222222222222";
 const TAB_ID = "33333333-3333-4333-8333-333333333333";
 const DOC = "SELECT 1;\nSELECT 2;\nSELECT 3";
 
-function rows(index: number, count: number): StatementOutcome {
+function rows(index: number, count: number, resultSet = 0): StatementOutcome {
   return {
     index,
+    resultSet,
     sql: "SELECT",
     durationMs: 1,
     kind: "rows",
@@ -111,6 +113,7 @@ describe("errorRange", () => {
     const statement = { text: "SELECT 2", start: 10 };
     const outcome: StatementOutcome = {
       index: 1,
+      resultSet: 0,
       sql: statement.text,
       durationMs: 1,
       kind: "error",
@@ -127,7 +130,7 @@ describe("errorRange", () => {
 
   test("is null without a position or past the statement", () => {
     const statement = { text: "SELECT", start: 0 };
-    const base = { index: 0, sql: "SELECT", durationMs: 1 };
+    const base = { index: 0, resultSet: 0, sql: "SELECT", durationMs: 1 };
     expect(
       errorRange(statement, { ...base, kind: "error", message: "x", position: null }),
     ).toBeNull();
@@ -140,7 +143,7 @@ describe("outcomeTitle", () => {
   test("labels rows, affected counts and errors", () => {
     expect(outcomeTitle(rows(0, 12))).toBe("Result 1 · 12 rows");
     expect(outcomeTitle(rows(0, 1))).toBe("Result 1 · 1 row");
-    const base = { index: 1, sql: "", durationMs: 1 };
+    const base = { index: 1, resultSet: 0, sql: "", durationMs: 1 };
     expect(outcomeTitle({ ...base, kind: "affected", command: "UPDATE", affected: 3 })).toBe(
       "Statement 2 · 3 rows affected",
     );
@@ -150,6 +153,29 @@ describe("outcomeTitle", () => {
     expect(
       outcomeTitle({ ...base, index: 2, kind: "error", message: "boom", position: null }),
     ).toBe("Statement 3 · Error");
+  });
+});
+
+describe("outcomeKey", () => {
+  test("outcomeKey separates result sets of one statement", () => {
+    expect(outcomeKey(rows(0, 1, 0))).toBe("0.0");
+    expect(outcomeKey(rows(0, 1, 1))).toBe("0.1");
+    expect(outcomeKey(rows(0, 1, 1))).not.toBe(outcomeKey(rows(1, 1, 0)));
+  });
+
+  test("titles name the result when a statement has several", () => {
+    expect(outcomeTitle(rows(0, 3, 1))).toBe("Statement 1, result 2 · 3 rows");
+    expect(
+      outcomeTitle({
+        index: 0,
+        resultSet: 1,
+        sql: "",
+        durationMs: 1,
+        kind: "affected",
+        command: null,
+        affected: 2,
+      }),
+    ).toBe("Statement 1, result 2 · 2 rows affected");
   });
 });
 

@@ -354,6 +354,40 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         });
       });
 
+      test.skipIf(fixture.engine === "postgres")(
+        "CALL returns every result set and the session stays usable",
+        async () => {
+          await withQuery(async (query) => {
+            const client = bunSqlFactory(config(), DATA_DB);
+            try {
+              await client.query("DROP PROCEDURE IF EXISTS two_sets");
+              await client.query(
+                "CREATE PROCEDURE two_sets(OUT o INT) BEGIN " +
+                  "SELECT 1 AS a; SELECT 2 AS b, 3 AS c; SET o = 42; END",
+              );
+            } finally {
+              await client.close();
+            }
+            await query.run("s.it", runRequest(`USE ${DATA_DB}`));
+            const result = await query.run("s.it", runRequest("CALL two_sets(@o); SELECT @o"));
+            expect(result.stopped).toBeNull();
+            const rowsOf = (index: number, resultSet: number) => {
+              const outcome = result.outcomes.find(
+                (o) => o.index === index && o.resultSet === resultSet,
+              );
+              if (outcome?.kind !== "rows") throw new Error("expected rows");
+              return outcome;
+            };
+            expect(rowsOf(0, 0).columns.map((c) => c.name)).toEqual(["a"]);
+            expect(rowsOf(0, 1).columns.map((c) => c.name)).toEqual(["b", "c"]);
+            expect(rowsOf(0, 1).rows[0]?.map(String)).toEqual(["2", "3"]);
+            expect(rowsOf(1, 0).rows[0]?.map(String)).toEqual(["42"]);
+            const next = await query.run("s.it", runRequest("SELECT 7"));
+            expect(next).toMatchObject({ stopped: null, summary: { succeeded: 1 } });
+          });
+        },
+      );
+
       test("USE and SET persist across runs on one tab", async () => {
         await withQuery(async (query) => {
           const [setup, probe] =

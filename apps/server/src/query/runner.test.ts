@@ -193,4 +193,29 @@ describe("runScript", () => {
     expect(result.stopped).toBe("cancelled");
     expect(result.outcomes[1]).toMatchObject({ kind: "error" });
   });
+
+  test("emits one outcome per result set", async () => {
+    const session = new FakeSession();
+    session.respond(/^CALL/, [
+      { columns: ["a"], rows: [[1]], command: null, affected: null },
+      { columns: ["b", "c"], rows: [[2, 3]], command: null, affected: null },
+    ]);
+    const result = await run(session, "CALL p(@o); SELECT 1");
+    expect(result.outcomes.map((o) => [o.index, o.resultSet, o.kind])).toEqual([
+      [0, 0, "rows"],
+      [0, 1, "rows"],
+      [1, 0, "affected"],
+    ]);
+    expect(result.outcomes[1]).toMatchObject({ columns: [{ name: "b" }, { name: "c" }] });
+  });
+
+  test("counts a multi-result statement once in the summary", async () => {
+    const session = new FakeSession();
+    session.respond(/^CALL/, [
+      { columns: ["a"], rows: [[1]], command: null, affected: null },
+      { columns: [], rows: [], command: null, affected: 4 },
+    ]);
+    const result = await run(session, "CALL p()");
+    expect(result.summary).toEqual({ statements: 1, succeeded: 1, affected: 4 });
+  });
 });

@@ -9,11 +9,13 @@ import {
   errorRange,
   formatDuration,
   gapLabel,
+  outcomeKey,
   outcomeTitle,
   type ResultItem,
   type RunPhase,
   type RunSource,
   runSummary,
+  statementLabel,
   windowOutcomes,
 } from "./editor-model.ts";
 import { ResultGrid } from "./ResultGrid.tsx";
@@ -79,10 +81,11 @@ function Running({ cancelling }: { cancelling: boolean }) {
   );
 }
 
-function defaultSelection(items: readonly ResultItem[]): number {
+function defaultSelection(items: readonly ResultItem[]): string {
   const outcomes = items.flatMap((item) => (item.kind === "outcome" ? [item.outcome] : []));
   const failed = outcomes.find((o) => o.kind === "error");
-  return (failed ?? outcomes.find((o) => o.kind === "rows") ?? outcomes[0])?.index ?? 0;
+  const chosen = failed ?? outcomes.find((o) => o.kind === "rows") ?? outcomes[0];
+  return chosen === undefined ? "" : outcomeKey(chosen);
 }
 
 function RunResults(props: {
@@ -103,7 +106,7 @@ function RunResults(props: {
 
   const outcome = items
     .flatMap((item) => (item.kind === "outcome" ? [item.outcome] : []))
-    .find((o) => o.index === selected);
+    .find((o) => outcomeKey(o) === selected);
 
   const range = useMemo(() => {
     if (outcome === undefined || !highlightable(source)) return null;
@@ -120,12 +123,14 @@ function RunResults(props: {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (step === 0) return;
     event.preventDefault();
-    const indexes = items.flatMap((item) => (item.kind === "outcome" ? [item.outcome.index] : []));
-    const at = indexes.indexOf(selected);
-    const next = indexes[(at + step + indexes.length) % indexes.length];
+    const keys = items.flatMap((item) =>
+      item.kind === "outcome" ? [outcomeKey(item.outcome)] : [],
+    );
+    const at = keys.indexOf(selected);
+    const next = keys[(at + step + keys.length) % keys.length];
     if (next === undefined) return;
     setSelected(next);
-    tabs.current?.querySelector<HTMLElement>(`[data-index="${next}"]`)?.focus();
+    tabs.current?.querySelector<HTMLElement>(`[data-key="${next}"]`)?.focus();
   }
 
   return (
@@ -156,10 +161,10 @@ function RunResults(props: {
                 </span>
               ) : (
                 <ResultTab
-                  key={item.outcome.index}
+                  key={outcomeKey(item.outcome)}
                   outcome={item.outcome}
-                  selected={item.outcome.index === selected}
-                  onSelect={() => setSelected(item.outcome.index)}
+                  selected={outcomeKey(item.outcome) === selected}
+                  onSelect={() => setSelected(outcomeKey(item.outcome))}
                 />
               ),
             )}
@@ -177,7 +182,7 @@ function ResultTab(props: { outcome: StatementOutcome; selected: boolean; onSele
     <button
       type="button"
       role="tab"
-      data-index={outcome.index}
+      data-key={outcomeKey(outcome)}
       aria-selected={selected}
       tabIndex={selected ? 0 : -1}
       onClick={props.onSelect}
@@ -223,7 +228,7 @@ function OutcomePanel({ outcome }: { outcome: StatementOutcome }) {
             <ResultGrid
               columns={outcome.columns}
               rows={outcome.rows}
-              label={`Rows of statement ${outcome.index + 1}`}
+              label={`Rows of ${statementLabel(outcome).toLowerCase()}`}
             />
             {outcome.truncated && (
               <p role="status" className="border-l-2 border-flag pl-4 text-sm">

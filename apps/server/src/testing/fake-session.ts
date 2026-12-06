@@ -3,7 +3,7 @@ import type { SqlSession } from "../query/types.ts";
 
 interface Scripted {
   pattern: RegExp;
-  result: SqlResult | Error;
+  result: SqlResult | SqlResult[] | Error;
 }
 
 const EMPTY_RESULT: SqlResult = { columns: [], rows: [], command: null, affected: null };
@@ -18,7 +18,7 @@ export class FakeSession implements SqlSession {
   private inFlight: string | null = null;
   private cancelDelay: Promise<void> = Promise.resolve();
 
-  respond(pattern: RegExp, result: SqlResult | Error): void {
+  respond(pattern: RegExp, result: SqlResult | SqlResult[] | Error): void {
     this.scripted.unshift({ pattern, result });
   }
 
@@ -32,16 +32,16 @@ export class FakeSession implements SqlSession {
     this.cancelDelay = delay;
   }
 
-  async execute(text: string): Promise<SqlResult> {
+  async execute(text: string): Promise<SqlResult[]> {
     this.executed.push(text);
     this.inFlight = text;
     try {
       const gate = this.gates.find((g) => g.pattern.test(text));
       if (gate) await gate.gate;
       const match = this.scripted.find((s) => s.pattern.test(text));
-      if (!match) return EMPTY_RESULT;
+      if (!match) return [EMPTY_RESULT];
       if (match.result instanceof Error) throw match.result;
-      return match.result;
+      return Array.isArray(match.result) ? match.result : [match.result];
     } finally {
       this.inFlight = null;
     }

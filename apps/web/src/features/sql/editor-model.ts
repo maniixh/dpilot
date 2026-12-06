@@ -64,15 +64,29 @@ export function errorRange(
   return { from, to: from + word };
 }
 
-export function outcomeTitle(outcome: StatementOutcome): string {
+/** Identifies one outcome: a statement can produce several result sets. */
+export function outcomeKey(outcome: StatementOutcome): string {
+  return `${outcome.index}.${outcome.resultSet}`;
+}
+
+/** "Statement 1" or, for a later result set of a `CALL`, "Statement 1, result 2". */
+export function statementLabel(outcome: StatementOutcome): string {
   const n = outcome.index + 1;
+  return outcome.resultSet > 0
+    ? `Statement ${n}, result ${outcome.resultSet + 1}`
+    : `Statement ${n}`;
+}
+
+export function outcomeTitle(outcome: StatementOutcome): string {
   switch (outcome.kind) {
-    case "rows":
-      return `Result ${n} · ${plural(outcome.rows.length, "row")}`;
+    case "rows": {
+      const label = outcome.resultSet > 0 ? statementLabel(outcome) : `Result ${outcome.index + 1}`;
+      return `${label} · ${plural(outcome.rows.length, "row")}`;
+    }
     case "affected":
-      return `Statement ${n} · ${plural(outcome.affected, "row")} affected`;
+      return `${statementLabel(outcome)} · ${plural(outcome.affected, "row")} affected`;
     case "error":
-      return `Statement ${n} · Error`;
+      return `${statementLabel(outcome)} · Error`;
   }
 }
 
