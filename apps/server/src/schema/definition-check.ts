@@ -459,6 +459,22 @@ function refuseContinuedEStrings(text: string): void {
   }
 }
 
+/**
+ * The server-side single-statement check prepares the text with one bound parameter, so text
+ * that holds a placeholder of its own (`?` on MySQL, `$1` on PostgreSQL) could bind it and run.
+ * A placeholder outside strings, comments and quoted names is refused. The tokenizer reads a
+ * dollar quote (`$$`, `$tag$`) as a string, so only `$<digits>` counts on PostgreSQL.
+ */
+function refusePlaceholders(text: string, dialect: Dialect): void {
+  for (const token of tokenize(text, dialect)) {
+    const placeholder =
+      dialect === "mysql"
+        ? token.kind === "punct" && token.text === "?"
+        : token.kind === "number" && /^\$\d+$/.test(token.text);
+    if (placeholder) throw invalid("Remove parameter placeholders (? or $1) from the definition.");
+  }
+}
+
 /** Checks that `text` is one CREATE statement of the expected kind and place. */
 export function checkDefinition(
   text: string,
@@ -475,6 +491,7 @@ export function checkDefinition(
     refuseContinuedEStrings(text);
     if (!expect.standardStrings) refuseEscapingBackslashes(text);
   }
+  refusePlaceholders(text, dialect);
   const routine = expect.kind === "procedure" || expect.kind === "function";
   const { source, tokens } = singleStatement(text, dialect, routine);
   const first = tokens[0];

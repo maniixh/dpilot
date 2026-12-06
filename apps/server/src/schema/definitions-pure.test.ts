@@ -159,6 +159,16 @@ END`;
     expect(check(text, "postgres", "view", { standardStrings: true }).body).toBe(text);
   });
 
+  test("placeholder look-alikes inside strings, comments, names and dollar quotes", () => {
+    const mysql = "CREATE VIEW v AS SELECT '?' AS `?`, \"?\" AS y";
+    expect(check(`${mysql} -- ?\n`, "mysql", "view").body).toBe(mysql);
+    const pg =
+      "CREATE FUNCTION public.f(a int) RETURNS int LANGUAGE sql AS $$ SELECT $1 $$ /* $2 */";
+    expect(check(pg, "postgres", "function").body).toContain("$$ SELECT $1 $$");
+    const tagged = "CREATE VIEW public.v AS SELECT $t$ $1 $t$ AS \"$1\", '$1' AS z";
+    expect(check(tagged, "postgres", "view").body).toBe(tagged);
+  });
+
   test("MySQL ignores the standard-strings setting", () => {
     const text = "CREATE VIEW v AS SELECT 'a\\nb' AS x";
     expect(check(text, "mysql", "view", { standardStrings: false }).body).toBe(text);
@@ -357,6 +367,17 @@ describe("checkDefinition rejects", () => {
     rejects(() => check(split, "postgres", "view", { standardStrings: true }), message);
     const commented = "CREATE VIEW public.v AS SELECT E'a' -- c\n'\\''; DROP TABLE t; -- ' AS x";
     rejects(() => check(commented, "postgres", "view", { standardStrings: true }), message);
+  });
+
+  test("bind placeholders outside strings, comments and quoted names", () => {
+    const message = /^Remove parameter placeholders \(\? or \$1\) from the definition\.$/;
+    rejects(() => check("CREATE VIEW v AS SELECT ? AS x", "mysql", "view"), message);
+    rejects(() => check("CREATE PROCEDURE p() SELECT ?", "mysql", "procedure"), message);
+    rejects(() => check("CREATE VIEW public.v AS SELECT $1 AS x", "postgres", "view"), message);
+    rejects(
+      () => check("CREATE VIEW public.v AS SELECT $12::int AS x", "postgres", "view"),
+      message,
+    );
   });
 
   test("a double-quoted token with a backslash, whatever the mode", () => {

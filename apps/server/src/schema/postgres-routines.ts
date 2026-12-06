@@ -41,6 +41,11 @@ const IDENTITIES_SQL = `SELECT pg_get_function_identity_arguments(p.oid) AS args
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = $1 AND p.proname = $2 AND p.prokind = $3
   ORDER BY 1`;
+// xmin changes when a statement in this transaction rewrites the row.
+const XMIN_SQL = `SELECT p.xmin::text AS xmin
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = $1 AND p.proname = $2 AND p.prokind = $3
+  AND pg_get_function_identity_arguments(p.oid) = $4`;
 // PostgreSQL refreshes CONCURRENTLY only with a unique index on plain columns and no WHERE.
 const VIEW_SQL = `SELECT c.oid::text AS oid, c.relkind::text AS kind,
   c.relispopulated AS populated, c.reloptions::text[] AS options,
@@ -100,6 +105,7 @@ const paramRow = z.object({
   default: textish.nullable(),
 });
 const identityRow = z.object({ args: textish });
+const xminRow = z.object({ xmin: textish });
 const viewRow = z.object({
   oid: textish,
   kind: textish,
@@ -298,9 +304,10 @@ export async function postgresRoutineIdentities(
 }
 
 /**
- * Bun.SQL sends text without parameters as a simple query, so the server runs every statement
- * in it. One statement reports its command tag; several come back as a list of results with no
- * tag of their own, which `toSqlResult` reads as a null command.
+ * Defense in depth behind the preflight: Bun.SQL sends text without parameters as a simple
+ * query, so the server runs every statement in it. One statement reports its command tag;
+ * several come back as a list of results with no tag of their own, which `toSqlResult` reads as
+ * a null command.
  */
 function oneStatement(result: SqlResult): void {
   if (result.command === null) {
@@ -308,20 +315,33 @@ function oneStatement(result: SqlResult): void {
   }
 }
 
-/** The checks a PostgreSQL definition run makes inside its transaction. */
+async function guardedXmin(tx: SqlTransaction, guard: DefinitionGuard): Promise<string | null> {
+  const params = [guard.schema, guard.name, PROKIND[guard.kind], guard.args];
+  const [row] = parseRows(xminRow, await tx.query(XMIN_SQL, params));
+  return row?.xmin ?? null;
+}
+
+/**
+ * The checks a PostgreSQL definition run makes inside its transaction. With a guard, the run
+ * must rewrite the guarded overload (its row's xmin changes) and leave the set of overloads as
+ * it was; otherwise the text added an overload or replaced a different one, and it rolls back.
+ */
 export function definitionChecks(guard: DefinitionGuard | null): Partial<RunChecks> {
   if (guard === null) return { afterStatement: oneStatement };
-  let before = new Set<string>();
-  const identities = (tx: SqlTransaction) =>
-    postgresRoutineIdentities(tx, guard.schema, guard.kind, guard.name);
+  let before: { identities: string[]; xmin: string | null } = { identities: [], xmin: null };
+  const read = async (tx: SqlTransaction) => ({
+    identities: await postgresRoutineIdentities(tx, guard.schema, guard.kind, guard.name),
+    xmin: await guardedXmin(tx, guard),
+  });
   return {
     afterStatement: oneStatement,
     start: async (tx) => {
-      before = new Set(await identities(tx));
+      before = await read(tx);
     },
     finish: async (tx) => {
-      const added = (await identities(tx)).filter((args) => !before.has(args));
-      if (added.length > 0) {
+      const after = await read(tx);
+      const sameSet = JSON.stringify(after.identities) === JSON.stringify(before.identities);
+      if (before.xmin === null || after.xmin === before.xmin || !sameSet) {
         throw new SchemaError(
           "invalid_request",
           "This changes the argument list. Create it as new, then drop the old one.",

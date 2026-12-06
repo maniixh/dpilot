@@ -1835,21 +1835,21 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
             }
           });
 
-          test("runDefinition rolls back text that holds a second statement", async () => {
+          test("runDefinition refuses text that holds a second statement", async () => {
             const adapter = schemaAdapter();
             try {
               await raw("CREATE TABLE t (id INT)");
-              await expect(
-                adapter.runDefinition(
-                  SCRATCH_DB,
-                  ["CREATE VIEW public.v AS SELECT 1; DROP TABLE t"],
-                  false,
-                  null,
-                ),
-              ).rejects.toMatchObject({
-                code: "invalid_request",
-                message: "Write exactly one statement.",
-              });
+              for (const text of [
+                "CREATE VIEW public.v AS SELECT 1; DROP TABLE t",
+                "CREATE VIEW public.v AS SELECT 1; COMMIT; DROP TABLE t",
+              ]) {
+                await expect(
+                  adapter.runDefinition(SCRATCH_DB, [text], false, null),
+                ).rejects.toMatchObject({
+                  code: "invalid_request",
+                  message: "Write exactly one statement.",
+                });
+              }
               const [row] = await rawQuery(
                 "SELECT to_regclass('public.t')::text AS t, to_regclass('public.v')::text AS v",
               );
@@ -1859,12 +1859,19 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
             }
           });
 
-          test("runDefinition refuses a replace that adds an argument list", async () => {
+          test("runDefinition refuses a replace that changes the argument list", async () => {
             const adapter = schemaAdapter();
             try {
               const fn = (args: string, body: string) =>
                 `CREATE OR REPLACE FUNCTION public.m5_g(${args}) RETURNS integer ` +
                 `LANGUAGE sql AS '${body}'`;
+              const bodies = async () =>
+                (
+                  await rawQuery(
+                    "SELECT pg_get_function_identity_arguments(oid) AS args, prosrc AS body " +
+                      "FROM pg_proc WHERE proname = 'm5_g' ORDER BY 1",
+                  )
+                ).map((r) => `${r.args}: ${r.body}`);
               await raw(fn("x integer", "SELECT x"));
               const guard = {
                 schema: "public",
@@ -1872,25 +1879,90 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
                 name: "m5_g",
                 args: "x integer",
               };
+              const changesArgs = {
+                code: "invalid_request",
+                message: "This changes the argument list. Create it as new, then drop the old one.",
+              };
               const same = fn("x integer", "SELECT x + 1");
               expect(await adapter.runDefinition(SCRATCH_DB, [same], true, guard)).toEqual({
                 applied: [same],
               });
-              const changed = fn("x text", "SELECT 1");
+              const added = fn("x text", "SELECT 1");
               await expect(
-                adapter.runDefinition(SCRATCH_DB, [changed], true, guard),
-              ).rejects.toMatchObject({
-                code: "invalid_request",
-                message: "This changes the argument list. Create it as new, then drop the old one.",
-              });
-              expect(
-                await adapter.routineIdentities(SCRATCH_DB, "public", "function", "m5_g"),
-              ).toEqual(["x integer"]);
+                adapter.runDefinition(SCRATCH_DB, [added], true, guard),
+              ).rejects.toMatchObject(changesArgs);
+              expect(await bodies()).toEqual(["x integer: SELECT x + 1"]);
+
+              await raw(fn("x text", "SELECT 2"));
+              const onto = fn("x text", "SELECT 3");
+              await expect(
+                adapter.runDefinition(SCRATCH_DB, [onto], true, guard),
+              ).rejects.toMatchObject(changesArgs);
+              expect(await bodies()).toEqual(["x integer: SELECT x + 1", "x text: SELECT 2"]);
             } finally {
               await adapter.close();
             }
           });
         }
+
+        if (!pg) {
+          test("runDefinition refuses a procedure that hides a second statement", async () => {
+            const adapter = schemaAdapter();
+            try {
+              await raw("CREATE TABLE t (id INT)");
+              const text = "CREATE PROCEDURE m5_smuggle() SELECT 1 AS `begin`; DROP TABLE t";
+              await expect(
+                adapter.runDefinition(SCRATCH_DB, [text], false, null),
+              ).rejects.toMatchObject({
+                code: "invalid_request",
+                message: "Write exactly one statement.",
+              });
+              const tables = await rawQuery(
+                "SELECT TABLE_NAME AS name FROM information_schema.TABLES " +
+                  "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't'",
+              );
+              expect(tables).toHaveLength(1);
+              const routines = await rawQuery(
+                "SELECT ROUTINE_NAME FROM information_schema.ROUTINES " +
+                  "WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_NAME = 'm5_smuggle'",
+              );
+              expect(routines).toHaveLength(0);
+            } finally {
+              await adapter.close();
+            }
+          });
+        }
+
+        test("runDefinition runs single CREATE and DROP statements", async () => {
+          const adapter = schemaAdapter();
+          try {
+            const statements = pg
+              ? [
+                  "CREATE VIEW public.m5_rd_v AS SELECT 1 AS x",
+                  "CREATE PROCEDURE public.m5_rd_p() LANGUAGE sql AS 'SELECT 1'",
+                  "CREATE FUNCTION public.m5_rd_f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
+                  'DROP PROCEDURE "public"."m5_rd_p"()',
+                ]
+              : [
+                  "CREATE VIEW m5_rd_v AS SELECT 1 AS x",
+                  "CREATE PROCEDURE m5_rd_p() BEGIN SELECT 1; END",
+                  "CREATE FUNCTION m5_rd_f() RETURNS INT DETERMINISTIC RETURN 1",
+                  "DROP PROCEDURE `m5_rd_p`",
+                ];
+            for (const statement of statements) {
+              const result = await adapter.runDefinition(SCRATCH_DB, [statement], false, null);
+              expect(result).toEqual({ applied: [statement] });
+            }
+            expect((await adapter.view(SCRATCH_DB, ref("m5_rd_v"))).columns).toHaveLength(1);
+            const created = await adapter.routine(SCRATCH_DB, routine("function", "m5_rd_f"));
+            expect(created.ref.name).toBe("m5_rd_f");
+            await expect(
+              adapter.routine(SCRATCH_DB, routine("procedure", "m5_rd_p")),
+            ).rejects.toMatchObject({ code: "not_found" });
+          } finally {
+            await adapter.close();
+          }
+        });
       });
     });
   }

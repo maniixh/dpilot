@@ -49,7 +49,6 @@ export interface SchemaAdapter {
   /** Triggers (any table) that call the function `name` in the ref's schema; 0 on MySQL. */
   functionUsers(db: string, ref: TableRef, name: string): Promise<number>;
   managedFunctionNames(db: string, ref: TableRef): Promise<Set<string>>;
-  /** Closes the client bound to `db`, if any, leaving other databases' clients open. */
   /** Throws `SchemaError("not_found")` when there is no such routine (or overload). */
   routine(db: string, ref: RoutineRef): Promise<RoutineDetails>;
   /** Throws `SchemaError("not_found")` when there is no such view or materialized view. */
@@ -57,10 +56,15 @@ export interface SchemaAdapter {
   /** PostgreSQL identity argument lists of every overload of `name`; `[]` on MySQL. */
   routineIdentities(db: string, schema: string, kind: RoutineKind, name: string): Promise<string[]>;
   /**
-   * Runs view and routine definition statements. On PostgreSQL they always run in one
-   * transaction, text the server ran as more than one statement is rolled back with
-   * `invalid_request`, and with a guard a new identity argument list rolls back too. On MySQL
-   * it is `run`.
+   * Runs view and routine definition statements, each of which must be exactly one statement.
+   * Every statement is first prepared with one dummy parameter, which runs nothing; text the
+   * server won't prepare as a single statement is refused with `invalid_request` before any
+   * statement runs, and any other preflight error is the engine's, with nothing run. Then:
+   * - PostgreSQL runs them in one transaction (`atomic` is ignored). A result that still shows
+   *   several statements rolls back with `invalid_request`. With a guard, the run must rewrite
+   *   the guarded overload and keep the set of overloads, or it rolls back with
+   *   `invalid_request`.
+   * - MySQL runs them as `run` does; `guard` is unused.
    */
   runDefinition(
     db: string,
@@ -68,6 +72,7 @@ export interface SchemaAdapter {
     atomic: boolean,
     guard: DefinitionGuard | null,
   ): Promise<ApplyResult>;
+  /** Closes the client bound to `db`, if any, leaving other databases' clients open. */
   closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;
 }

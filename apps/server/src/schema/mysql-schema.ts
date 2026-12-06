@@ -19,7 +19,12 @@ import type { ConnectionConfig } from "../connections/types.ts";
 import { qualified } from "../engines/dialect.ts";
 import { numberish, parseRows, textish } from "../engines/rows.ts";
 import type { AdapterContext, SqlClient, SqlClientFactory } from "../engines/types.ts";
-import { clientCache, guardedSchema, runStatements } from "./catalog.ts";
+import {
+  clientCache,
+  guardedSchema,
+  runDefinitionStatements,
+  runStatements,
+} from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { readMysqlRoutine, readMysqlView } from "./mysql-routines.ts";
@@ -578,7 +583,7 @@ export function createMysqlSchemaAdapter(
       }),
     routineIdentities: async () => [],
     runDefinition: (db, statements, atomic) =>
-      runStatements(config, ctx, clients.get(db), statements, atomic),
+      runDefinitionStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: async () => new Set(),
     functionUsers: async () => 0,
     managedFunctionNames: async () => new Set(),

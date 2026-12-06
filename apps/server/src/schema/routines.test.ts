@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { ConnectionConfig } from "../connections/types.ts";
 import type { AdapterContext, SqlClient, SqlClientFactory } from "../engines/types.ts";
-import { FakeSqlFactory } from "../testing/fake-sql.ts";
+import { driverError, FakeSqlFactory } from "../testing/fake-sql.ts";
+import { preflightOutcome } from "./catalog.ts";
 import { createMysqlSchemaAdapter } from "./mysql-schema.ts";
 import { createPostgresSchemaAdapter } from "./postgres-schema.ts";
 import { MANAGED_FUNCTION_COMMENT } from "./triggers.ts";
@@ -178,7 +179,8 @@ describe("PostgreSQL routines", () => {
     const adapter = createPostgresSchemaAdapter(pgConfig, fake.factory, ctx);
     const view = await adapter.view("app", { schema: "public", table: "v" });
     expect(view.definition).toBe(
-      'CREATE VIEW "public"."v" WITH (security_barrier=true) AS\n SELECT id\n   FROM public.t\n  WITH LOCAL CHECK OPTION;',
+      'CREATE VIEW "public"."v" WITH (security_barrier=true) AS\n' +
+        " SELECT id\n   FROM public.t\n  WITH LOCAL CHECK OPTION;",
     );
     expect(view).toMatchObject({
       ref: { schema: "public", table: "v" },
@@ -233,11 +235,113 @@ describe("PostgreSQL routines", () => {
   });
 });
 
+const pgSingle = () =>
+  driverError({ errno: "42P18" }, "could not determine data type of parameter $1");
+const pgMultiple = () =>
+  driverError({ errno: "42601" }, "cannot insert multiple commands into a prepared statement");
+
+describe("preflightOutcome", () => {
+  test("reads the single-statement and multi-statement errors of each engine", () => {
+    expect(preflightOutcome("postgres", pgSingle())).toBe("single");
+    expect(preflightOutcome("postgres", pgMultiple())).toBe("multiple");
+    expect(preflightOutcome("postgres", driverError({ errno: "42601" }, "syntax error"))).toBe(
+      "other",
+    );
+    const wrongCount = driverError(
+      { code: "ERR_MYSQL_WRONG_NUMBER_OF_PARAMETERS_PROVIDED" },
+      "Wrong number of parameters provided",
+    );
+    expect(preflightOutcome("mysql", wrongCount)).toBe("single");
+    const unsupported = driverError({ errno: 1295 }, "not supported in the prepared statement");
+    expect(preflightOutcome("mysql", unsupported)).toBe("single");
+    expect(preflightOutcome("mysql", driverError({ errno: 1064 }, "syntax"))).toBe("multiple");
+    expect(preflightOutcome("mysql", driverError({ errno: 1146 }, "no such table"))).toBe("other");
+    expect(preflightOutcome("mysql", new Error("plain"))).toBe("other");
+    expect(preflightOutcome("mysql", "not an error")).toBe("other");
+  });
+});
+
+describe("runDefinition preflight", () => {
+  test("refuses several statements before running anything", async () => {
+    const fake = new FakeSqlFactory();
+    fake.respond(/DROP TABLE/, pgMultiple());
+    const adapter = createPostgresSchemaAdapter(pgConfig, fake.factory, ctx);
+    const text = "CREATE VIEW public.v AS SELECT 1; COMMIT; DROP TABLE t";
+    const failure = await adapter.runDefinition("app", [text], false, null).catch((e) => e);
+    expect(failure).toBeInstanceOf(SchemaError);
+    expect(failure).toMatchObject({
+      code: "invalid_request",
+      message: "Write exactly one statement.",
+    });
+    expect(fake.calls).toEqual([{ database: "app", text, params: ["x"] }]);
+
+    const mysql = new FakeSqlFactory();
+    mysql.respond(/DROP TABLE/, driverError({ errno: 1064 }, "syntax"));
+    const mysqlAdapter = createMysqlSchemaAdapter(mysqlConfig, mysql.factory, ctx);
+    const smuggle = "CREATE PROCEDURE p() SELECT 1 AS `begin`; DROP TABLE t";
+    await expect(mysqlAdapter.runDefinition("app", [smuggle], false, null)).rejects.toMatchObject({
+      code: "invalid_request",
+      message: "Write exactly one statement.",
+    });
+    expect(mysql.calls.map((call) => call.params)).toEqual([["x"]]);
+  });
+
+  test("checks every statement first, then runs them", async () => {
+    const mysql = new FakeSqlFactory();
+    mysql.respond(/^DROP/, driverError({ errno: 1295 }, "not supported"));
+    mysql.respond(
+      /^CREATE/,
+      driverError({ code: "ERR_MYSQL_WRONG_NUMBER_OF_PARAMETERS_PROVIDED" }, "wrong number"),
+    );
+    const adapter = createMysqlSchemaAdapter(mysqlConfig, mysql.factory, ctx);
+    const drop = "DROP PROCEDURE `p`";
+    const create = "CREATE PROCEDURE p() SELECT 1";
+    expect(await adapter.runDefinition("app", [drop, create], false, null)).toEqual({
+      applied: [drop, create],
+    });
+    expect(mysql.calls.map((call) => [call.text, call.params])).toEqual([
+      [drop, ["x"]],
+      [create, ["x"]],
+      [drop, []],
+      [create, []],
+    ]);
+  });
+
+  test("another preflight error is the engine's, with nothing run", async () => {
+    const fake = new FakeSqlFactory();
+    fake.respond(/^CREATE/, pgSingle());
+    fake.respond(/nope/, driverError({ errno: "42601" }, 'syntax error at or near "nope"'));
+    const adapter = createPostgresSchemaAdapter(pgConfig, fake.factory, ctx);
+    const statements = ["CREATE VIEW public.a AS SELECT 1", "nope"];
+    const failure = await adapter.runDefinition("app", statements, true, null).catch((e) => e);
+    expect(failure).toBeInstanceOf(SchemaError);
+    expect(failure.code).toBe("ddl_failed");
+    expect(failure.failure).toMatchObject({
+      message: 'syntax error at or near "nope"',
+      statement: "nope",
+      applied: [],
+      notRun: ["CREATE VIEW public.a AS SELECT 1"],
+    });
+    expect(fake.calls.some((call) => call.text === "BEGIN")).toBe(false);
+  });
+
+  test("text whose placeholder the preflight bound is refused", async () => {
+    const adapter = createMysqlSchemaAdapter(mysqlConfig, new FakeSqlFactory().factory, ctx);
+    await expect(
+      adapter.runDefinition("app", ["CREATE VIEW v AS SELECT ?"], false, null),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      message: "Remove parameter placeholders (? or $1) from the definition.",
+    });
+  });
+});
+
 describe("PostgreSQL runDefinition", () => {
   const created = { columns: [], rows: [], command: "CREATE FUNCTION", affected: null };
 
   test("refuses text the server ran as more than one statement, and rolls back", async () => {
     const fake = new FakeSqlFactory();
+    fake.respond(/CREATE/, pgSingle());
     fake.respondExecute(/CREATE/, created);
     fake.respondExecute(/DROP TABLE/, {
       columns: [],
@@ -246,28 +350,27 @@ describe("PostgreSQL runDefinition", () => {
       affected: null,
     });
     const adapter = createPostgresSchemaAdapter(pgConfig, fake.factory, ctx);
-    const failure = await adapter
-      .runDefinition("app", ["CREATE VIEW public.v AS SELECT 1; DROP TABLE t"], false, null)
-      .catch((error) => error);
+    const text = "CREATE VIEW public.v AS SELECT 1; DROP TABLE t";
+    const failure = await adapter.runDefinition("app", [text], false, null).catch((e) => e);
     expect(failure).toBeInstanceOf(SchemaError);
     expect(failure).toMatchObject({
       code: "invalid_request",
       message: "Write exactly one statement.",
     });
-    expect(fake.calls.map((call) => call.text)).toEqual([
-      "BEGIN",
-      "CREATE VIEW public.v AS SELECT 1; DROP TABLE t",
-      "ROLLBACK",
-    ]);
+    expect(fake.calls.map((call) => call.text)).toEqual([text, "BEGIN", text, "ROLLBACK"]);
   });
 
-  /** Answers each identity-list query with the next list, inside or outside a transaction. */
-  function sequenced(fake: FakeSqlFactory, lists: { args: string }[][]): SqlClientFactory {
+  /** Answers each query matching a pattern with the next of its row lists. */
+  function sequenced(
+    fake: FakeSqlFactory,
+    answers: [RegExp, Record<string, unknown>[][]][],
+  ): SqlClientFactory {
     return (config, database) => {
       const client = fake.factory(config, database);
       const query: SqlClient["query"] = async (text, params) => {
         const rows = await client.query(text, params);
-        return /identity_arguments/.test(text) ? (lists.shift() ?? []) : rows;
+        const answer = answers.find(([pattern]) => pattern.test(text));
+        return answer ? (answer[1].shift() ?? []) : rows;
       };
       return {
         ...client,
@@ -277,36 +380,59 @@ describe("PostgreSQL runDefinition", () => {
     };
   }
 
-  test("rolls back when a new argument list appears", async () => {
-    const guard = { schema: "public", kind: "function" as const, name: "f", args: "integer" };
-    const same = "CREATE OR REPLACE FUNCTION public.f(integer) RETURNS int ...";
-    const kept = new FakeSqlFactory();
-    kept.respondExecute(/CREATE/, created);
-    const keeps = createPostgresSchemaAdapter(
-      pgConfig,
-      sequenced(kept, [[{ args: "integer" }], [{ args: "integer" }]]),
-      ctx,
-    );
-    expect(await keeps.runDefinition("app", [same], true, guard)).toEqual({ applied: [same] });
-    expect(kept.calls.map((call) => call.text).at(-1)).toBe("COMMIT");
+  const guard = { schema: "public", kind: "function" as const, name: "f", args: "x integer" };
+  const replace = "CREATE OR REPLACE FUNCTION public.f(x integer) RETURNS int ...";
 
+  function guarded(identities: string[][], xmins: (string | null)[]) {
     const fake = new FakeSqlFactory();
+    fake.respond(/^CREATE/, pgSingle());
     fake.respondExecute(/CREATE/, created);
-    const lists = [[{ args: "integer" }], [{ args: "integer" }, { args: "text" }]];
-    const adapter = createPostgresSchemaAdapter(pgConfig, sequenced(fake, lists), ctx);
-    const changed = "CREATE OR REPLACE FUNCTION public.f(text) RETURNS int ...";
-    const failure = await adapter
-      .runDefinition("app", [changed], true, guard)
-      .catch((error) => error);
-    expect(failure).toBeInstanceOf(SchemaError);
-    expect(failure).toMatchObject({
-      code: "invalid_request",
-      message: "This changes the argument list. Create it as new, then drop the old one.",
+    const identityRows = identities.map((list) => list.map((args) => ({ args })));
+    const factory = sequenced(fake, [
+      [/identity_arguments\(p\.oid\) AS args/, identityRows],
+      [/p\.xmin/, xmins.map((xmin) => (xmin === null ? [] : [{ xmin }]))],
+    ]);
+    return { fake, adapter: createPostgresSchemaAdapter(pgConfig, factory, ctx) };
+  }
+
+  const changesArgs = {
+    code: "invalid_request",
+    message: "This changes the argument list. Create it as new, then drop the old one.",
+  };
+
+  test("commits a replace that rewrote the guarded overload", async () => {
+    const { fake, adapter } = guarded([["x integer"], ["x integer"]], ["100", "205"]);
+    expect(await adapter.runDefinition("app", [replace], true, guard)).toEqual({
+      applied: [replace],
     });
-    const texts = fake.calls.map((call) => call.text);
-    expect(texts[0]).toBe("BEGIN");
-    expect(texts.at(-1)).toBe("ROLLBACK");
-    expect(fake.calls.filter((call) => /identity_arguments/.test(call.text))).toHaveLength(2);
+    expect(fake.calls.map((call) => call.text).at(-1)).toBe("COMMIT");
+    const xmin = fake.calls.find((call) => /p\.xmin/.test(call.text));
+    expect(xmin?.params).toEqual(["public", "f", "f", "x integer"]);
+  });
+
+  test("rolls back when a new argument list appears", async () => {
+    const lists = [["x integer"], ["x integer", "x text"]];
+    const { fake, adapter } = guarded(lists, ["100", "205"]);
+    await expect(adapter.runDefinition("app", [replace], true, guard)).rejects.toMatchObject(
+      changesArgs,
+    );
+    expect(fake.calls.map((call) => call.text).at(-1)).toBe("ROLLBACK");
+  });
+
+  test("rolls back when the text replaced a different existing overload", async () => {
+    const lists = [["x integer", "x text"], ["x integer", "x text"]];
+    const { fake, adapter } = guarded(lists, ["100", "100"]);
+    await expect(adapter.runDefinition("app", [replace], true, guard)).rejects.toMatchObject(
+      changesArgs,
+    );
+    expect(fake.calls.map((call) => call.text).at(-1)).toBe("ROLLBACK");
+  });
+
+  test("rolls back when the guarded overload is gone", async () => {
+    const { adapter } = guarded([[], []], [null, null]);
+    await expect(adapter.runDefinition("app", [replace], true, guard)).rejects.toMatchObject(
+      changesArgs,
+    );
   });
 });
 
@@ -384,7 +510,8 @@ describe("MySQL routines and views", () => {
     });
     expect(details.definition).toBeNull();
     expect(details.definitionNote).toBe(
-      "The server didn't return the definition. Reading it needs you to be the routine's definer or to have a privilege such as SHOW_ROUTINE.",
+      "The server didn't return the definition. Reading it needs you to be the routine's " +
+        "definer or to have a privilege such as SHOW_ROUTINE.",
     );
   });
 

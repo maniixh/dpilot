@@ -131,3 +131,72 @@ export async function runStatements(
     throw ddlFailed(error, config, ctx, statements, index, atomic, applied);
   }
 }
+
+export type PreflightOutcome = "single" | "multiple" | "other";
+
+const MYSQL_WRONG_COUNT = "ERR_MYSQL_WRONG_NUMBER_OF_PARAMETERS_PROVIDED";
+
+/**
+ * How the server answered a statement prepared with one bound parameter it doesn't use.
+ * Preparing runs nothing. One statement fails for the parameter itself: PostgreSQL can't type
+ * `$1` (42P18); MySQL won't prepare a routine statement (1295) or Bun finds the parameter
+ * count wrong. Several statements fail to prepare: PostgreSQL says so, MySQL reports a syntax
+ * error (1064), which a single statement with a real syntax error also gives.
+ */
+export function preflightOutcome(dialect: "mysql" | "postgres", error: unknown): PreflightOutcome {
+  if (!(error instanceof Error)) return "other";
+  const { errno, code } = error as Error & { errno?: unknown; code?: unknown };
+  if (dialect === "postgres") {
+    if (/cannot insert multiple commands into a prepared statement/i.test(error.message)) {
+      return "multiple";
+    }
+    return errno === "42P18" ? "single" : "other";
+  }
+  if (errno === 1295 || code === MYSQL_WRONG_COUNT) return "single";
+  return errno === 1064 ? "multiple" : "other";
+}
+
+async function preflight(
+  client: SqlClient,
+  statement: string,
+  dialect: "mysql" | "postgres",
+): Promise<{ outcome: PreflightOutcome | "ran"; error: unknown }> {
+  try {
+    await client.query(statement, ["x"]);
+    return { outcome: "ran", error: null };
+  } catch (error) {
+    return { outcome: preflightOutcome(dialect, error), error };
+  }
+}
+
+/**
+ * Runs definition statements after checking that each holds exactly one statement. Each is first
+ * prepared with one dummy parameter, which runs nothing: the server refuses to prepare several
+ * statements at once, even ones a text query would run one after another (COMMIT included).
+ * Nothing runs unless every statement passes.
+ */
+export async function runDefinitionStatements(
+  config: ConnectionConfig,
+  ctx: AdapterContext,
+  client: SqlClient,
+  statements: readonly string[],
+  atomic: boolean,
+  checks: Partial<RunChecks> = {},
+): Promise<ApplyResult> {
+  const dialect = config.engine === "postgres" ? "postgres" : "mysql";
+  for (let index = 0; index < statements.length; index++) {
+    const { outcome, error } = await preflight(client, statements[index] ?? "", dialect);
+    if (outcome === "multiple") {
+      throw new SchemaError("invalid_request", "Write exactly one statement.");
+    }
+    if (outcome === "ran") {
+      // The dummy parameter was bound and the statement ran: the text had a placeholder.
+      throw new SchemaError(
+        "invalid_request",
+        "Remove parameter placeholders (? or $1) from the definition.",
+      );
+    }
+    if (outcome === "other") throw ddlFailed(error, config, ctx, statements, index, true, []);
+  }
+  return runStatements(config, ctx, client, statements, atomic, checks);
+}

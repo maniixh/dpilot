@@ -17,7 +17,12 @@ import { z } from "zod";
 import type { ConnectionConfig } from "../connections/types.ts";
 import { numberish, parseRows, textish } from "../engines/rows.ts";
 import type { AdapterContext, SqlClientFactory } from "../engines/types.ts";
-import { clientCache, guardedSchema, runStatements } from "./catalog.ts";
+import {
+  clientCache,
+  guardedSchema,
+  runDefinitionStatements,
+  runStatements,
+} from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { createTableScript } from "./postgres-ddl.ts";
@@ -660,7 +665,14 @@ export function createPostgresSchemaAdapter(
       ),
     // PostgreSQL DDL is transactional, so a definition always runs in one transaction.
     runDefinition: (db, statements, _atomic, guard) =>
-      runStatements(config, ctx, clients.get(db), statements, true, definitionChecks(guard)),
+      runDefinitionStatements(
+        config,
+        ctx,
+        clients.get(db),
+        statements,
+        true,
+        definitionChecks(guard),
+      ),
     userTypes: (db, schema) => guardedSchema(config, ctx, () => userTypes(db, schema)),
     managedFunctionNames: (db, ref) =>
       guardedSchema(config, ctx, async () => {
