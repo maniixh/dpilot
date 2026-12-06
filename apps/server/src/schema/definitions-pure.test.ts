@@ -118,6 +118,11 @@ END`;
     expect(check(fn, "mysql", "function").name).toBe("f");
   });
 
+  test("executable-comment markers inside strings and plain comments are fine", () => {
+    expect(check("CREATE VIEW v AS SELECT '/*!' AS a /* note */", "mysql", "view").name).toBe("v");
+    expect(check("CREATE VIEW `/*!` AS SELECT '/*M! x */'", "mysql", "view").name).toBe("/*!");
+  });
+
   test("a MySQL function", () => {
     const text = "CREATE FUNCTION f(a INT) RETURNS INT DETERMINISTIC RETURN a + 1";
     expect(check(text, "mysql", "function")).toMatchObject({ kind: "function", name: "f" });
@@ -235,6 +240,19 @@ describe("checkDefinition rejects", () => {
         ),
       /line up/,
     );
+  });
+
+  test("MySQL executable comments", () => {
+    const procedure = [
+      "CREATE PROCEDURE p() /*!99999 BEGIN */ SELECT 1; DROP TABLE t; /*!99999 END */",
+      "CREATE PROCEDURE p() /*M! BEGIN */ SELECT 1; DROP TABLE t; /*M! END */",
+      "CREATE PROCEDURE p() SELECT 1 /*!99999 ' */; DROP TABLE t; /*!99999 ' */",
+      "CREATE PROCEDURE p() /*! SELECT 1 */",
+    ];
+    for (const text of procedure) rejects(() => check(text, "mysql", "procedure"), /executable/);
+    const view = "CREATE VIEW v AS SELECT 1 /*!99999 ' */; DROP TABLE t; /*!99999 ' */";
+    rejects(() => check(view, "mysql", "view"), /executable/);
+    rejects(() => check("CREATE VIEW v AS SELECT 1 /*! + 1 */", "mysql", "view"), /executable/);
   });
 
   test("empty text", () => {

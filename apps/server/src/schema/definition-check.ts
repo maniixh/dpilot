@@ -373,6 +373,21 @@ function checkPlace(parts: string[], dialect: Dialect, expect: DefinitionExpecta
 const sameName = (dialect: Dialect, a: string, b: string) =>
   dialect === "mysql" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
+/**
+ * MySQL runs the content of an executable comment (slash-star-bang) only when the server
+ * version allows it, and never runs the MariaDB-only form, so the scanner can't know which text
+ * is code. The shared tokenizer reads them all as code, so a definition that has one is refused.
+ * The tokenizer reports each marker as a space token that starts a block comment, which a string
+ * or quoted name never produces.
+ */
+function refuseExecutableComments(text: string): void {
+  for (const token of tokenize(text, "mysql")) {
+    if (token.kind === "space" && token.text.startsWith("/*")) {
+      throw invalid("Remove executable comments (/*! … */) from the definition.");
+    }
+  }
+}
+
 /** Checks that `text` is one CREATE statement of the expected kind and place. */
 export function checkDefinition(
   text: string,
@@ -382,6 +397,7 @@ export function checkDefinition(
   if (new TextEncoder().encode(text).length > M5_LIMITS.definitionBytes) {
     throw invalid("The definition is over 1 MB.");
   }
+  if (dialect === "mysql") refuseExecutableComments(text);
   const routine = expect.kind === "procedure" || expect.kind === "function";
   const { source, tokens } = singleStatement(text, dialect, routine);
   const first = tokens[0];
