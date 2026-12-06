@@ -131,7 +131,7 @@ describe("buildRoutineCall on PostgreSQL", () => {
       "f",
       [
         param("a", "in", "text[]"),
-        param("b", "in", "My Type"),
+        param("b", "in", '"My Type"'),
         param("c", "in", "public.mood"),
         param("d", "in", "numeric(10,2)"),
         param("e", "in", "character varying"),
@@ -143,6 +143,30 @@ describe("buildRoutineCall on PostgreSQL", () => {
     expect(buildRoutineCall(fn, values, PG)).toEqual([
       `SELECT "s"."f"('{x}'::text[], '1'::"My Type", 'happy'::public.mood, '1.5'::numeric(10,2), 'z'::character varying, VARIADIC '{1}'::integer[]) AS result`,
     ]);
+  });
+
+  test("casts catalog-shaped qualified and quoted types as written", () => {
+    const cast = (type: string) =>
+      buildRoutineCall(details("function", "f", [param("a", "in", type)], "s"), [value("1")], PG)[0];
+    for (const type of [
+      '"My Type"',
+      'public."My Type"',
+      '"My Schema".mood',
+      '"S"."T"[]',
+      "timestamp(3) with time zone",
+      "double precision",
+      "character varying(10)",
+      "integer[][3]",
+    ]) {
+      expect(cast(type)).toBe(`SELECT "s"."f"('1'::${type}) AS result`);
+    }
+  });
+
+  test("refuses parameter types that are not catalog shaped", () => {
+    for (const type of ["My Type", "integer or pg_sleep(10)", "a.b.c", "int; drop", ""]) {
+      const fn = details("function", "f", [param("a", "in", type)], "s");
+      refused(() => buildRoutineCall(fn, [value("1")], PG));
+    }
   });
 
   test("uses named notation after the first default", () => {

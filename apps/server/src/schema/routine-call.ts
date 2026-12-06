@@ -14,15 +14,19 @@ function invalid(message: string): SchemaError {
   return new SchemaError("invalid_request", message);
 }
 
-/** Types the catalog reports in plain form are cast as written; anything else is quoted. */
-const PLAIN_TYPE =
-  /^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?( [a-z_][a-z0-9_]*)*(\(\d+(, ?\d+)?\))?(\[\d*\])*$/;
-const QUOTED_TYPE = /^"(?:[^"]|"")+"(\[\d*\])*$/;
+const IDENT = '(?:[a-z_][a-z0-9_$]*|"(?:[^"]|"")+")';
+const NAME = String.raw`${IDENT}(?:\.${IDENT})?`;
+const WORDS = "(?: (?:varying|precision|with|without|time|zone))*";
+const TYPMOD = String.raw`\(\d+(?:, ?\d+)?\)`;
+const ARRAYS = String.raw`(?:\[\d*\])*`;
+const TYPE = new RegExp(`^${NAME}(?:${TYPMOD}${WORDS}|${WORDS}(?:${TYPMOD})?)${ARRAYS}$`);
 
+/** Parameter types are `format_type` output; only that shape is cast as written. */
 function castType(type: string): string {
-  if (PLAIN_TYPE.test(type) || QUOTED_TYPE.test(type)) return type;
-  const suffix = /(\[\d*\])*$/.exec(type)?.[0] ?? "";
-  return quoteIdent("postgres", type.slice(0, type.length - suffix.length)) + suffix;
+  if (!TYPE.test(type)) {
+    throw invalid(`Dpilot can't call a routine with parameter type ${type}.`);
+  }
+  return type;
 }
 
 function checkCount(details: RoutineDetails, values: RoutineValue[]): void {
