@@ -22,6 +22,7 @@ import type { AdapterContext, SqlClient, SqlClientFactory } from "../engines/typ
 import { clientCache, guardedSchema, runStatements } from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
+import { readMysqlRoutine, readMysqlView } from "./mysql-routines.ts";
 import { parseType, TYPE_NAMES } from "./type-grammar.ts";
 import { type SchemaAdapter, SchemaError } from "./types.ts";
 import { designVersion, triggerVersion } from "./version.ts";
@@ -154,8 +155,11 @@ function version(text: string): [number, number, number] | null {
   return match ? [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)] : null;
 }
 
-/** Functional key parts and invisible indexes arrived in MySQL 8.0.13. */
-function hasFunctionalIndexes(engine: MysqlEngine, serverVersion: string): boolean {
+/**
+ * Functional key parts and invisible indexes arrived in MySQL 8.0.13, as did
+ * VIEW_TABLE_USAGE and VIEW_ROUTINE_USAGE.
+ */
+function isMysql8013(engine: MysqlEngine, serverVersion: string): boolean {
   const parts = version(serverVersion);
   if (engine !== "mysql" || !parts) return false;
   const [major, minor, patch] = parts;
@@ -494,7 +498,7 @@ export function createMysqlSchemaAdapter(
     if (table.type.toUpperCase().includes("VIEW")) {
       throw new SchemaError("unsupported", `${ref.table} is a view; only tables can be designed.`);
     }
-    const functional = hasFunctionalIndexes(engine, await versionOf(sql));
+    const functional = isMysql8013(engine, await versionOf(sql));
     const columns = parseRows(columnRow, await sql.query(COLUMNS_SQL, params));
     const keyRows = parseRows(indexRow, await sql.query(INDEXES_SQL(functional), params));
     const outgoing = parseRows(foreignKeyRow, await sql.query(OUTGOING_SQL, params));
@@ -563,6 +567,17 @@ export function createMysqlSchemaAdapter(
         return { dialect: "mysql", backslashEscapes: !/NO_BACKSLASH_ESCAPES/i.test(mode) };
       }),
     run: (db, statements, atomic) =>
+      runStatements(config, ctx, clients.get(db), statements, atomic),
+    routine: (db, ref) =>
+      guardedSchema(config, ctx, () => readMysqlRoutine(clients.get(db), db, ref)),
+    view: (db, ref) =>
+      guardedSchema(config, ctx, async () => {
+        const sql = clients.get(db);
+        const usageTables = isMysql8013(engine, await versionOf(sql));
+        return readMysqlView(sql, db, ref.table, usageTables);
+      }),
+    routineIdentities: async () => [],
+    runDefinition: (db, statements, atomic) =>
       runStatements(config, ctx, clients.get(db), statements, atomic),
     userTypes: async () => new Set(),
     functionUsers: async () => 0,

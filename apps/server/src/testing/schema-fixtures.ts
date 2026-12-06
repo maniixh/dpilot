@@ -2,6 +2,8 @@ import type {
   DraftColumn,
   DraftIndex,
   EngineId,
+  RoutineKind,
+  RoutineRef,
   SchemaPreview,
   TableDesign,
   TableDraft,
@@ -14,6 +16,16 @@ export { dialectOf };
 
 export function refFor(engine: EngineId, table: string): TableRef {
   return { schema: engine === "postgres" ? "public" : null, table };
+}
+
+/** A routine in the open database or `public`; `args` are PostgreSQL identity arguments. */
+export function routineRefFor(
+  engine: EngineId,
+  kind: RoutineKind,
+  name: string,
+  args: string | null = engine === "postgres" ? "" : null,
+): RoutineRef {
+  return { schema: engine === "postgres" ? "public" : null, kind, name, args };
 }
 
 export function column(name: string, type: string, extra: Partial<DraftColumn> = {}): DraftColumn {

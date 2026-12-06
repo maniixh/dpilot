@@ -21,6 +21,12 @@ import { clientCache, guardedSchema, runStatements } from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { createTableScript } from "./postgres-ddl.ts";
+import {
+  definitionChecks,
+  postgresRoutineIdentities,
+  readPostgresRoutine,
+  readPostgresView,
+} from "./postgres-routines.ts";
 import { MANAGED_FUNCTION_COMMENT } from "./triggers.ts";
 import { parseType, TYPE_NAMES } from "./type-grammar.ts";
 import { type SchemaAdapter, SchemaError } from "./types.ts";
@@ -640,6 +646,21 @@ export function createPostgresSchemaAdapter(
     literalMode: (db) => guardedSchema(config, ctx, () => literalMode(db)),
     run: (db, statements, atomic) =>
       runStatements(config, ctx, clients.get(db), statements, atomic),
+    routine: (db, ref) =>
+      guardedSchema(config, ctx, () =>
+        readPostgresRoutine(clients.get(db), ref.schema ?? DEFAULT_SCHEMA, ref),
+      ),
+    view: (db, ref) =>
+      guardedSchema(config, ctx, () =>
+        readPostgresView(clients.get(db), schemaOf(ref), ref.table),
+      ),
+    routineIdentities: (db, schema, kind, name) =>
+      guardedSchema(config, ctx, () =>
+        postgresRoutineIdentities(clients.get(db), schema, kind, name),
+      ),
+    // PostgreSQL DDL is transactional, so a definition always runs in one transaction.
+    runDefinition: (db, statements, _atomic, guard) =>
+      runStatements(config, ctx, clients.get(db), statements, true, definitionChecks(guard)),
     userTypes: (db, schema) => guardedSchema(config, ctx, () => userTypes(db, schema)),
     managedFunctionNames: (db, ref) =>
       guardedSchema(config, ctx, async () => {

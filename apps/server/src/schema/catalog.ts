@@ -1,7 +1,13 @@
 import type { ApplyResult } from "@dpilot/shared";
 import type { ConnectionConfig } from "../connections/types.ts";
 import { classifyError } from "../engines/errors.ts";
-import type { AdapterContext, SqlClient, SqlClientFactory } from "../engines/types.ts";
+import type {
+  AdapterContext,
+  SqlClient,
+  SqlClientFactory,
+  SqlResult,
+  SqlTransaction,
+} from "../engines/types.ts";
 import { SchemaError } from "./types.ts";
 
 /** Runs a catalog read; schema errors pass through, anything else becomes a TargetError. */
@@ -77,9 +83,20 @@ function ddlFailed(
   );
 }
 
+/** Checks run alongside the statements of an atomic run, inside its transaction. */
+export interface RunChecks {
+  /** Throws (a SchemaError passes through unchanged) to roll back after a statement. */
+  afterStatement(result: SqlResult): void;
+  /** Runs right after BEGIN, before any statement. */
+  start(tx: SqlTransaction): Promise<void>;
+  /** Runs after every statement, just before COMMIT. */
+  finish(tx: SqlTransaction): Promise<void>;
+}
+
 /**
  * Runs statements in order. `atomic` wraps them in one transaction, so a failure leaves
- * nothing applied; otherwise earlier statements stay applied and are reported.
+ * nothing applied; otherwise earlier statements stay applied and are reported. `checks`
+ * apply to atomic runs only.
  */
 export async function runStatements(
   config: ConnectionConfig,
@@ -87,15 +104,19 @@ export async function runStatements(
   client: SqlClient,
   statements: readonly string[],
   atomic: boolean,
+  checks: Partial<RunChecks> = {},
 ): Promise<ApplyResult> {
   let index = 0;
   const applied: string[] = [];
   try {
     if (atomic) {
       await client.transaction(async (tx) => {
+        await checks.start?.(tx);
         for (index = 0; index < statements.length; index++) {
-          await tx.execute(statements[index] ?? "");
+          const result = await tx.execute(statements[index] ?? "");
+          checks.afterStatement?.(result);
         }
+        await checks.finish?.(tx);
       });
       return { applied: [...statements] };
     }
@@ -106,6 +127,7 @@ export async function runStatements(
     }
     return { applied };
   } catch (error) {
+    if (error instanceof SchemaError) throw error;
     throw ddlFailed(error, config, ctx, statements, index, atomic, applied);
   }
 }

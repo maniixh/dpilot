@@ -26,3 +26,14 @@ export function designVersion(design: Omit<TableDesign, "version" | "triggers">)
 export function triggerVersion(trigger: Omit<TriggerDesign, "version">): Promise<string> {
   return sha256Hex(canonicalJson(trigger));
 }
+
+/** A view's or routine's version: its definition text and signature. */
+export function definitionVersion(parts: {
+  kind: string;
+  name: string;
+  args: string | null;
+  definition: string | null;
+  signature: string;
+}): Promise<string> {
+  return sha256Hex(canonicalJson(parts));
+}

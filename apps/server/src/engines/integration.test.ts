@@ -4,6 +4,7 @@ import type {
   DraftColumn,
   EngineId,
   QueryRequest,
+  RoutineKind,
   TableDesign,
   TableDraft,
 } from "@dpilot/shared";
@@ -30,6 +31,7 @@ import {
   newDraft,
   previewDraft,
   refFor,
+  routineRefFor,
 } from "../testing/schema-fixtures.ts";
 import { bunSqlFactory } from "./bun-sql.ts";
 import { createAdapter, createDataAdapter, createSchemaAdapter } from "./registry.ts";
@@ -1666,6 +1668,230 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           }
         });
       }
+
+      describe("routines and views", () => {
+        const mariadb = fixture.engine === "mariadb";
+        const intType = pg ? "integer" : mariadb ? "int(11)" : "int";
+        const routine = (kind: RoutineKind, name: string, args?: string | null) =>
+          routineRefFor(fixture.engine, kind, name, args);
+
+        test("reads a procedure with IN, OUT and INOUT parameters", async () => {
+          const adapter = schemaAdapter();
+          try {
+            await raw(
+              pg
+                ? "CREATE PROCEDURE public.m5_proc(IN a integer, OUT b text, INOUT c numeric) " +
+                    "LANGUAGE plpgsql AS $$ BEGIN b := a::text; END $$"
+                : "CREATE PROCEDURE m5_proc(IN a INT, OUT b VARCHAR(20), INOUT c DECIMAL(5,2)) " +
+                    "COMMENT 'reads' BEGIN SET b = CONCAT(a); END",
+            );
+            const args = pg ? "IN a integer, OUT b text, INOUT c numeric" : null;
+            const ref = routine("procedure", "m5_proc", args);
+            const details = await adapter.routine(SCRATCH_DB, ref);
+            expect(details.ref).toEqual(ref);
+            expect(details.params).toEqual([
+              { name: "a", mode: "in", type: intType, default: null },
+              { name: "b", mode: "out", type: pg ? "text" : "varchar(20)", default: null },
+              { name: "c", mode: "inout", type: pg ? "numeric" : "decimal(5,2)", default: null },
+            ]);
+            expect(details).toMatchObject({
+              returns: null,
+              returnsSet: false,
+              returnColumns: null,
+              security: pg ? "invoker" : "definer",
+              comment: pg ? "" : "reads",
+              definitionNote: null,
+              trigger: false,
+              managedTrigger: false,
+            });
+            expect(details.definition).toContain("m5_proc");
+            if (pg) {
+              expect(
+                await adapter.routineIdentities(SCRATCH_DB, "public", "procedure", "m5_proc"),
+              ).toEqual(["IN a integer, OUT b text, INOUT c numeric"]);
+            }
+          } finally {
+            await adapter.close();
+          }
+        });
+
+        test("the version changes when the body changes", async () => {
+          const adapter = schemaAdapter();
+          try {
+            const create = (value: number) =>
+              pg
+                ? "CREATE OR REPLACE FUNCTION public.m5_ver() RETURNS integer " +
+                  `LANGUAGE sql AS 'SELECT ${value}'`
+                : `CREATE FUNCTION m5_ver() RETURNS INT DETERMINISTIC RETURN ${value}`;
+            await raw(create(1));
+            const ref = routine("function", "m5_ver");
+            const first = await adapter.routine(SCRATCH_DB, ref);
+            expect((await adapter.routine(SCRATCH_DB, ref)).version).toBe(first.version);
+            await raw(...(pg ? [] : ["DROP FUNCTION m5_ver"]), create(2));
+            const second = await adapter.routine(SCRATCH_DB, ref);
+            expect(second.definition).not.toBe(first.definition);
+            expect(second.version).not.toBe(first.version);
+            expect(second.returns).toBe(intType);
+          } finally {
+            await adapter.close();
+          }
+        });
+
+        test("reads view dependencies on PostgreSQL and MySQL 8.0.13+", async () => {
+          const adapter = schemaAdapter();
+          try {
+            await raw(
+              "CREATE TABLE m5_base (id INT PRIMARY KEY)",
+              pg
+                ? "CREATE FUNCTION public.m5_double(x integer) RETURNS integer " +
+                  "LANGUAGE sql AS 'SELECT x * 2'"
+                : "CREATE FUNCTION m5_double(x INT) RETURNS INT DETERMINISTIC RETURN x * 2",
+              "CREATE VIEW m5_v AS SELECT id, m5_double(id) AS d FROM m5_base",
+              "CREATE VIEW m5_top AS SELECT id FROM m5_v",
+            );
+            const view = await adapter.view(SCRATCH_DB, ref("m5_v"));
+            expect(view.columns.map((c) => c.name)).toEqual(["id", "d"]);
+            expect(view.definition).toContain("m5_base");
+            expect(view.generated).toBe(pg);
+            expect(view.materialized).toBe(false);
+            if (mariadb) {
+              expect(view.dependencies).toBeNull();
+              return;
+            }
+            const schemaName = pg ? "public" : null;
+            expect(view.dependencies).toEqual({
+              uses: [
+                { kind: "table", schema: schemaName, name: "m5_base", args: null },
+                {
+                  kind: "function",
+                  schema: schemaName,
+                  name: "m5_double",
+                  args: pg ? "x integer" : null,
+                },
+              ],
+              usedBy: [{ kind: "view", schema: schemaName, name: "m5_top", args: null }],
+            });
+          } finally {
+            await adapter.close();
+          }
+        });
+
+        if (pg) {
+          test("reads two PostgreSQL overloads as separate routines", async () => {
+            const adapter = schemaAdapter();
+            try {
+              await raw(
+                "CREATE FUNCTION public.m5_price(q integer) RETURNS integer " +
+                  "LANGUAGE sql AS 'SELECT q'",
+                "CREATE FUNCTION public.m5_price(q integer, note text) RETURNS integer " +
+                  "LANGUAGE sql AS 'SELECT q + 1'",
+              );
+              expect(
+                await adapter.routineIdentities(SCRATCH_DB, "public", "function", "m5_price"),
+              ).toEqual(["q integer", "q integer, note text"]);
+              const one = await adapter.routine(
+                SCRATCH_DB,
+                routine("function", "m5_price", "q integer"),
+              );
+              const two = await adapter.routine(
+                SCRATCH_DB,
+                routine("function", "m5_price", "q integer, note text"),
+              );
+              expect(one.params.map((p) => p.name)).toEqual(["q"]);
+              expect(two.params.map((p) => p.name)).toEqual(["q", "note"]);
+              expect(one.definition).toContain("SELECT q");
+              expect(two.definition).toContain("SELECT q + 1");
+              expect(one.version).not.toBe(two.version);
+            } finally {
+              await adapter.close();
+            }
+          });
+
+          const matviewTest =
+            "reports a materialized view's populated state and concurrent-refresh eligibility";
+          test(matviewTest, async () => {
+            const adapter = schemaAdapter();
+            try {
+              await raw(
+                "CREATE TABLE m5_mv_base (id INT PRIMARY KEY)",
+                "CREATE MATERIALIZED VIEW public.m5_mv AS SELECT id FROM m5_mv_base WITH NO DATA",
+              );
+              const empty = await adapter.view(SCRATCH_DB, ref("m5_mv"));
+              expect(empty).toMatchObject({
+                materialized: true,
+                populated: false,
+                canRefreshConcurrently: false,
+              });
+              const header = 'CREATE MATERIALIZED VIEW "public"."m5_mv" AS';
+              expect(empty.definition).toStartWith(header);
+              await raw("REFRESH MATERIALIZED VIEW m5_mv");
+              const noIndex = await adapter.view(SCRATCH_DB, ref("m5_mv"));
+              expect(noIndex).toMatchObject({ populated: true, canRefreshConcurrently: false });
+              await raw("CREATE UNIQUE INDEX m5_mv_id ON m5_mv (id)");
+              const ready = await adapter.view(SCRATCH_DB, ref("m5_mv"));
+              expect(ready).toMatchObject({ populated: true, canRefreshConcurrently: true });
+            } finally {
+              await adapter.close();
+            }
+          });
+
+          test("runDefinition rolls back text that holds a second statement", async () => {
+            const adapter = schemaAdapter();
+            try {
+              await raw("CREATE TABLE t (id INT)");
+              await expect(
+                adapter.runDefinition(
+                  SCRATCH_DB,
+                  ["CREATE VIEW public.v AS SELECT 1; DROP TABLE t"],
+                  false,
+                  null,
+                ),
+              ).rejects.toMatchObject({
+                code: "invalid_request",
+                message: "Write exactly one statement.",
+              });
+              const [row] = await rawQuery(
+                "SELECT to_regclass('public.t')::text AS t, to_regclass('public.v')::text AS v",
+              );
+              expect(row).toMatchObject({ t: "t", v: null });
+            } finally {
+              await adapter.close();
+            }
+          });
+
+          test("runDefinition refuses a replace that adds an argument list", async () => {
+            const adapter = schemaAdapter();
+            try {
+              const fn = (args: string, body: string) =>
+                `CREATE OR REPLACE FUNCTION public.m5_g(${args}) RETURNS integer ` +
+                `LANGUAGE sql AS '${body}'`;
+              await raw(fn("x integer", "SELECT x"));
+              const guard = {
+                schema: "public",
+                kind: "function" as const,
+                name: "m5_g",
+                args: "x integer",
+              };
+              const same = fn("x integer", "SELECT x + 1");
+              expect(await adapter.runDefinition(SCRATCH_DB, [same], true, guard)).toEqual({
+                applied: [same],
+              });
+              const changed = fn("x text", "SELECT 1");
+              await expect(
+                adapter.runDefinition(SCRATCH_DB, [changed], true, guard),
+              ).rejects.toMatchObject({
+                code: "invalid_request",
+                message: "This changes the argument list. Create it as new, then drop the old one.",
+              });
+              expect(
+                await adapter.routineIdentities(SCRATCH_DB, "public", "function", "m5_g"),
+              ).toEqual(["x integer"]);
+            } finally {
+              await adapter.close();
+            }
+          });
+        }
+      });
     });
   }
 

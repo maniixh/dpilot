@@ -84,6 +84,14 @@ const adapter: SchemaAdapter = {
   userTypes: async () => new Set(),
   functionUsers: async () => functionUsers,
   managedFunctionNames: async () => new Set<string>(),
+  routine: async () => {
+    throw new Error("not used");
+  },
+  view: async () => {
+    throw new Error("not used");
+  },
+  routineIdentities: async () => [],
+  runDefinition: async (_db, statements) => ({ applied: statements }),
   closeDatabase: async () => {},
   close: async () => {},
 };
