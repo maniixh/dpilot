@@ -256,10 +256,9 @@ export function SchemaOpFlow(props: {
         onDone={() => {
           onClose();
           const here = window.location;
-          const to = schemaOpRedirect(parseExplorerPath(here.pathname), here.search, op, {
-            target,
-            db,
-          });
+          // The search carries a routine's `?args=`, which the redirect keeps.
+          const path = parseExplorerPath(here.pathname + here.search);
+          const to = schemaOpRedirect(path, here.search, op, { target, db });
           if (to !== null) leaveWithoutAsking(() => navigate(to, { replace: true }));
         }}
       />

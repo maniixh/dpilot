@@ -3,13 +3,18 @@ import {
   databaseHref,
   type ExplorerPath,
   newTableHref,
+  parseRoutineTab,
   parseTableTab,
+  parseViewTab,
+  routineHref,
   tableHref,
+  viewHref,
 } from "../explorer/paths.ts";
 
 /**
- * Where to go after a schema is dropped or renamed while one of its tables is on screen:
- * the database page for a drop, the same page under the new name for a rename. Null to stay.
+ * Where to go after a schema is dropped or renamed while one of its tables, views or routines
+ * is on screen: the database page for a drop, the same page under the new name for a rename.
+ * Null to stay.
  */
 export function schemaOpRedirect(
   path: ExplorerPath | null,
@@ -17,12 +22,36 @@ export function schemaOpRedirect(
   op: SchemaOp,
   where: { target: string; db: string },
 ): string | null {
-  if (path === null || (path.kind !== "table" && path.kind !== "new-table")) return null;
+  if (path === null) return null;
+  if (
+    path.kind !== "table" &&
+    path.kind !== "new-table" &&
+    path.kind !== "view" &&
+    path.kind !== "routine"
+  ) {
+    return null;
+  }
   if (path.target !== where.target || path.db !== where.db) return null;
-  if (op.kind === "create" || path.schema !== op.name) return null;
-  if (op.kind === "drop") return databaseHref(where.target, where.db);
-  if (path.kind === "new-table") return newTableHref(where.target, where.db, op.to);
-  return tableHref(where.target, where.db, op.to, path.table, parseTableTab(search));
+  const schema = path.kind === "routine" ? path.ref.schema : path.schema;
+  if (op.kind === "create" || schema !== op.name) return null;
+  const { target, db } = where;
+  if (op.kind === "drop") return databaseHref(target, db);
+  switch (path.kind) {
+    case "new-table":
+      return newTableHref(target, db, op.to);
+    case "view":
+      return viewHref(target, db, op.to, path.name, parseViewTab(search));
+    case "routine":
+      return routineHref(
+        target,
+        db,
+        op.to,
+        { ...path.ref, schema: op.to },
+        parseRoutineTab(search),
+      );
+    case "table":
+      return tableHref(target, db, op.to, path.table, parseTableTab(search));
+  }
 }
 
 /**

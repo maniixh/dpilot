@@ -7,14 +7,14 @@ import {
   type Sort,
 } from "@dpilot/shared";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Link, useSearch } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { ApiError } from "../../api/client.ts";
 import { useIsReadOnlyTarget } from "../../api/connections.ts";
 import { useRowCount, useRows, useTableMeta, useUpdateRow } from "../../api/data.ts";
 import { useSchemaOptions } from "../../api/schema.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { inputClass } from "../../ui/form.tsx";
-import { databaseHref, parseTableTab } from "../explorer/paths.ts";
+import { databaseHref, parseTableTab, viewHref } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import { DdlTab } from "../schema/DdlTab.tsx";
 import { DraftBar } from "../schema/DraftBar.tsx";
@@ -85,6 +85,7 @@ export function TableScreen({ target, db, schema, table, embedded = false }: Tab
   const [limit, setLimit] = useState<number>(100);
   const [offset, setOffset] = useState(0);
   const [active, setActive] = useState<ActiveCell | null>(null);
+  const [, navigate] = useLocation();
   const searchId = useId();
   const sizeId = useId();
   const gridArea = useRef<HTMLDivElement>(null);
@@ -98,9 +99,16 @@ export function TableScreen({ target, db, schema, table, embedded = false }: Tab
   const [saving, setSaving] = useState(false);
   const update = useUpdateRow(target, db);
 
+  // Views have their own screen; an old table link to one moves there.
+  const isView = meta.data?.kind === "view";
+  useEffect(() => {
+    if (isView && !embedded) navigate(viewHref(target, db, schema, table), { replace: true });
+  }, [isView, embedded, navigate, target, db, schema, table]);
+
   const settled = useDebounced(searchText.trim(), SEARCH_DELAY_MS);
   const search = settled === "" ? null : settled;
-  const ready = meta.data !== undefined;
+  // Not for a view about to move to its own screen, so its rows aren't fetched twice.
+  const ready = meta.data !== undefined && (embedded || !isView);
 
   // Any change to what is being asked for starts again from the first page.
   // biome-ignore lint/correctness/useExhaustiveDependencies: resets when these inputs change

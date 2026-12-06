@@ -53,6 +53,32 @@ describe("schemaOpRedirect", () => {
     expect(schemaOpRedirect(adding, "", op, where)).toBe("/c/c.1/db/d/schema/shop/new-table");
   });
 
+  test("follows a view or routine through a rename and leaves it on a drop", () => {
+    const rename = { kind: "rename", name: "sales", to: "shop" } as const;
+    const drop = { kind: "drop", name: "sales", confirmName: "sales" } as const;
+    const view = {
+      kind: "view",
+      target: "c.1",
+      db: "d",
+      schema: "sales",
+      name: "my view",
+    } as const;
+    expect(schemaOpRedirect(view, "?tab=definition", rename, where)).toBe(
+      "/c/c.1/db/d/schema/shop/view/my%20view?tab=definition",
+    );
+    expect(schemaOpRedirect(view, "", drop, where)).toBe("/c/c.1/db/d");
+    const ref = { schema: "sales", kind: "function", name: "f", args: "integer, text" } as const;
+    const routine = { kind: "routine", target: "c.1", db: "d", ref } as const;
+    const search = "?args=integer%2C%20text&tab=definition";
+    expect(schemaOpRedirect(routine, search, rename, where)).toBe(
+      "/c/c.1/db/d/schema/shop/routine/function/f?args=integer%2C%20text&tab=definition",
+    );
+    expect(schemaOpRedirect(routine, "", drop, where)).toBe("/c/c.1/db/d");
+    const other = { ...routine, ref: { ...ref, schema: "other" } };
+    expect(schemaOpRedirect(other, "", drop, where)).toBeNull();
+    expect(schemaOpRedirect({ ...view, schema: "other" }, "", rename, where)).toBeNull();
+  });
+
   test("stays put for other schemas, databases, create and non-table pages", () => {
     const drop = { kind: "drop", name: "other", confirmName: "other" } as const;
     expect(schemaOpRedirect(inside, "", drop, where)).toBeNull();

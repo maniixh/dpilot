@@ -20,6 +20,7 @@ import {
 } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import { SCREEN_PANEL_ID, ScreenTabs, screenTabId } from "./ScreenTabs.tsx";
+import { TargetStatus } from "./TargetStatus.tsx";
 
 const DefinitionTab = lazy(() => import("./DefinitionTab.tsx"));
 
@@ -47,13 +48,14 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
   const summary = state.status === "found" ? state.summary : undefined;
   const query = useRoutine(target, db, routine);
   const details = query.data;
-  // Trigger functions only run from their triggers, so they have no Run tab.
-  const runnable = details !== undefined && !details.trigger;
+  const requested = parseRoutineTab(useSearch());
+  // Trigger functions only run from their triggers, so they have no Run tab. Until the details
+  // load, a link to Run keeps its tab rather than flashing Details.
+  const runnable = details === undefined ? requested === "run" : !details.trigger;
   const tabs = ROUTINE_TABS.filter((tab) => tab !== "run" || runnable).map((tab) => ({
     id: tab,
     label: TAB_LABELS[tab],
   }));
-  const requested = parseRoutineTab(useSearch());
   const tab = tabs.some((entry) => entry.id === requested) ? requested : "details";
 
   const { schema } = routine;
@@ -92,7 +94,9 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
         aria-labelledby={screenTabId(tab)}
         className="flex flex-col gap-5"
       >
-        {details === undefined || summary === undefined ? (
+        {state.status !== "found" ? (
+          <TargetStatus state={state} />
+        ) : details === undefined ? (
           query.isError ? (
             <ErrorLine error={query.error} onRetry={() => void query.refetch()} />
           ) : (
@@ -103,7 +107,7 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
             <DefinitionTab
               target={target}
               db={db}
-              dialect={dialectOf(summary.engine)}
+              dialect={dialectOf(state.summary.engine)}
               subject={routine.kind}
               text={details.definition}
               note={details.definitionNote}
@@ -116,7 +120,7 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
             isn't available yet. Open the SQL editor to call it.
           </p>
         ) : (
-          <DetailsTab details={details} dialect={dialectOf(summary.engine)} />
+          <DetailsTab details={details} dialect={dialectOf(state.summary.engine)} />
         )}
       </div>
     </div>

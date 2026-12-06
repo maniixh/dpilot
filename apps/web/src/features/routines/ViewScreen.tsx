@@ -4,16 +4,12 @@ import { Link, useSearch } from "wouter";
 import { useView } from "../../api/definitions.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { TableScreen } from "../data/TableScreen.tsx";
-import {
-  databaseHref,
-  parseViewTab,
-  VIEW_TABS,
-  type ViewTab,
-  viewHref,
-} from "../explorer/paths.ts";
+import { databaseHref, parseViewTab, type ViewTab, viewHref } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import { DependenciesTab } from "./DependenciesTab.tsx";
 import { SCREEN_PANEL_ID, ScreenTabs, screenTabId } from "./ScreenTabs.tsx";
+import { TargetStatus } from "./TargetStatus.tsx";
+import { viewTabs } from "./view-model.ts";
 
 const DefinitionTab = lazy(() => import("./DefinitionTab.tsx"));
 
@@ -38,13 +34,8 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
   const view = useView(target, db, ref);
   const details = view.data;
   // Dependencies only exist where the engine reports them (not MariaDB or MySQL before 8.0.13).
-  const hasDependencies = (details?.dependencies ?? null) !== null;
-  const tabs = VIEW_TABS.filter((tab) => tab !== "dependencies" || hasDependencies).map((tab) => ({
-    id: tab,
-    label: TAB_LABELS[tab],
-  }));
-  const requested = parseViewTab(useSearch());
-  const tab = tabs.some((entry) => entry.id === requested) ? requested : "data";
+  const hasDependencies = details === undefined ? null : details.dependencies !== null;
+  const { tabs, active: tab } = viewTabs(parseViewTab(useSearch()), hasDependencies);
 
   const where = schema === null ? db : `${db} · ${schema}`;
   const server =
@@ -70,7 +61,7 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
 
       <ScreenTabs
         label="View sections"
-        tabs={tabs}
+        tabs={tabs.map((id) => ({ id, label: TAB_LABELS[id] }))}
         active={tab}
         hrefOf={(next) => viewHref(target, db, schema, name, next)}
       />
@@ -80,7 +71,9 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
         aria-labelledby={screenTabId(tab)}
         className="flex flex-col gap-5"
       >
-        {tab === "data" ? (
+        {state.status !== "found" ? (
+          <TargetStatus state={state} />
+        ) : tab === "data" ? (
           <TableScreen target={target} db={db} schema={schema} table={name} embedded />
         ) : details === undefined ? (
           view.isPending ? (
@@ -91,32 +84,29 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
         ) : tab === "columns" ? (
           <ColumnsTab columns={details.columns} />
         ) : tab === "definition" ? (
-          summary === undefined ? (
-            <p className="text-slate">Loading…</p>
-          ) : (
-            <Suspense fallback={<p className="text-slate">Loading the editor…</p>}>
-              <DefinitionTab
-                target={target}
-                db={db}
-                dialect={dialectOf(summary.engine)}
-                subject={details.materialized ? "materialized view" : "view"}
-                text={details.definition}
-                note={null}
-                generated={details.generated}
-              />
-            </Suspense>
-          )
-        ) : details.dependencies !== null && summary !== undefined ? (
-          <DependenciesTab
-            target={target}
-            db={db}
-            schema={schema}
-            dialect={dialectOf(summary.engine)}
-            uses={details.dependencies.uses}
-            usedBy={details.dependencies.usedBy}
-          />
+          <Suspense fallback={<p className="text-slate">Loading the editor…</p>}>
+            <DefinitionTab
+              target={target}
+              db={db}
+              dialect={dialectOf(state.summary.engine)}
+              subject={details.materialized ? "materialized view" : "view"}
+              text={details.definition}
+              note={null}
+              generated={details.generated}
+            />
+          </Suspense>
         ) : (
-          <p className="text-slate">Loading…</p>
+          // viewTabs only offers Dependencies once the details say there are some.
+          details.dependencies !== null && (
+            <DependenciesTab
+              target={target}
+              db={db}
+              schema={schema}
+              dialect={dialectOf(state.summary.engine)}
+              uses={details.dependencies.uses}
+              usedBy={details.dependencies.usedBy}
+            />
+          )
         )}
       </div>
     </div>
