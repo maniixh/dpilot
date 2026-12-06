@@ -1,0 +1,445 @@
+import { describe, expect, test } from "bun:test";
+import type { DefinitionKind, Dialect } from "@dpilot/shared";
+import { checkDefinition } from "./definition-check.ts";
+import { buildDefinitionStatements } from "./definition-ddl.ts";
+import { SchemaError } from "./types.ts";
+
+type Same = { name: string } | null;
+
+function check(
+  text: string,
+  dialect: Dialect,
+  kind: DefinitionKind,
+  options: { schema?: string | null; same?: Same } = {},
+) {
+  const fallback = dialect === "mysql" ? null : "public";
+  const schema = options.schema === undefined ? fallback : options.schema;
+  return checkDefinition(text, dialect, {
+    kind,
+    db: "shop",
+    schema,
+    same: options.same ?? null,
+  });
+}
+
+function rejects(run: () => unknown, message: RegExp): void {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(SchemaError);
+    expect((error as SchemaError).code).toBe("invalid_request");
+    expect((error as SchemaError).message).toMatch(message);
+    return;
+  }
+  throw new Error("expected checkDefinition to throw");
+}
+
+describe("checkDefinition accepts", () => {
+  test("a MySQL view, qualified with the open database", () => {
+    const checked = check("CREATE VIEW shop.v AS SELECT 1", "mysql", "view");
+    expect(checked).toEqual({
+      kind: "view",
+      name: "v",
+      orReplace: false,
+      body: "CREATE VIEW shop.v AS SELECT 1",
+    });
+  });
+
+  test("DEFINER and SQL SECURITY clauses", () => {
+    const text = "CREATE DEFINER=`root`@`%` SQL SECURITY INVOKER VIEW v AS SELECT 1";
+    expect(check(text, "mysql", "view")).toMatchObject({ name: "v", orReplace: false });
+    const algorithm =
+      "CREATE OR REPLACE ALGORITHM=MERGE DEFINER=CURRENT_USER() VIEW `v` AS SELECT 1";
+    expect(check(algorithm, "mysql", "view")).toMatchObject({ name: "v", orReplace: true });
+  });
+
+  test("a MySQL compound procedure as one statement", () => {
+    const text = "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END";
+    expect(check(text, "mysql", "procedure")).toEqual({
+      kind: "procedure",
+      name: "p",
+      orReplace: false,
+      body: text,
+    });
+  });
+
+  test("a trailing semicolon is stripped", () => {
+    const text = "CREATE PROCEDURE p() BEGIN SELECT 1; END;\n";
+    expect(check(text, "mysql", "procedure").body).toBe(
+      "CREATE PROCEDURE p() BEGIN SELECT 1; END",
+    );
+    expect(check("CREATE VIEW v AS SELECT 1;", "mysql", "view").body).toBe(
+      "CREATE VIEW v AS SELECT 1",
+    );
+  });
+
+  test("nested IF, CASE, WHILE and LOOP bodies", () => {
+    const text = `CREATE PROCEDURE p(IN n INT)
+BEGIN
+  DECLARE i INT DEFAULT 0;
+  IF n > 1 THEN SET i = 1; ELSEIF n = 0 THEN SET i = 2; ELSE SET i = 3; END IF;
+  CASE n WHEN 1 THEN SET i = 1; ELSE SET i = 2; END CASE;
+  WHILE i < 3 DO SET i = i + 1; END WHILE;
+  lbl: LOOP SET i = i + 1; LEAVE lbl; END LOOP lbl;
+  SELECT CASE WHEN i = 1 THEN 'a' ELSE 'b' END, IF(i > 1, 1, 2);
+END`;
+    expect(check(text, "mysql", "procedure").name).toBe("p");
+  });
+
+  test("a MySQL procedure whose body is a single compound statement without BEGIN", () => {
+    const text = "CREATE PROCEDURE p(IN n INT) IF n > 1 THEN SELECT 1; SELECT 2; END IF";
+    expect(check(text, "mysql", "procedure").name).toBe("p");
+  });
+
+  test("a MySQL function", () => {
+    const text = "CREATE FUNCTION f(a INT) RETURNS INT DETERMINISTIC RETURN a + 1";
+    expect(check(text, "mysql", "function")).toMatchObject({ kind: "function", name: "f" });
+  });
+
+  test("a PostgreSQL function with a dollar-quoted body", () => {
+    const text =
+      "CREATE OR REPLACE FUNCTION public.f(a int) RETURNS int LANGUAGE sql AS $$ SELECT a; SELECT 1 $$";
+    expect(check(text, "postgres", "function")).toEqual({
+      kind: "function",
+      name: "f",
+      orReplace: true,
+      body: text,
+    });
+  });
+
+  test("a PostgreSQL SQL-standard function body", () => {
+    const text =
+      "CREATE FUNCTION public.f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END";
+    expect(check(text, "postgres", "function").name).toBe("f");
+  });
+
+  test("a PostgreSQL materialized view and procedure", () => {
+    const view = "CREATE MATERIALIZED VIEW public.mv AS SELECT 1";
+    expect(check(view, "postgres", "materialized_view")).toMatchObject({
+      kind: "materialized_view",
+      name: "mv",
+    });
+    const procedure = "CREATE PROCEDURE public.p() LANGUAGE sql AS $$ SELECT 1 $$";
+    expect(check(procedure, "postgres", "procedure").name).toBe("p");
+  });
+
+  test("PostgreSQL folds names the way the engine does", () => {
+    expect(check('CREATE VIEW public."Mixed Case" AS SELECT 1', "postgres", "view").name).toBe(
+      "Mixed Case",
+    );
+    expect(check("CREATE VIEW PUBLIC.Upper AS SELECT 1", "postgres", "view").name).toBe("upper");
+    expect(
+      check('CREATE VIEW public."Upper" AS SELECT 1', "postgres", "view", {
+        same: { name: "Upper" },
+      }).name,
+    ).toBe("Upper");
+  });
+
+  test("MySQL compares names case-insensitively when editing", () => {
+    expect(check("CREATE VIEW V AS SELECT 1", "mysql", "view", { same: { name: "v" } }).name).toBe(
+      "V",
+    );
+  });
+
+  test("leading comments before CREATE are dropped from the body", () => {
+    const checked = check("-- note\nCREATE VIEW v AS SELECT 1", "mysql", "view");
+    expect(checked.body).toBe("CREATE VIEW v AS SELECT 1");
+  });
+});
+
+describe("checkDefinition rejects", () => {
+  test("two statements", () => {
+    rejects(() => check("CREATE VIEW v AS SELECT 1; SELECT 2", "mysql", "view"), /one statement/);
+    rejects(
+      () => check("CREATE PROCEDURE p() BEGIN SELECT 1; END; SELECT 2", "mysql", "procedure"),
+      /one statement/,
+    );
+    rejects(
+      () => check("CREATE VIEW public.v AS SELECT 1; DROP TABLE t", "postgres", "view"),
+      /one statement/,
+    );
+  });
+
+  test("empty text", () => {
+    rejects(() => check("  -- nothing\n", "mysql", "view"), /Write the definition/);
+  });
+
+  test("something that is not a view or routine", () => {
+    rejects(() => check("CREATE TABLE t (a int)", "mysql", "view"), /CREATE VIEW/);
+    rejects(() => check("DROP VIEW v", "mysql", "view"), /CREATE VIEW/);
+    rejects(
+      () => check("CREATE TEMP VIEW public.v AS SELECT 1", "postgres", "view"),
+      /CREATE VIEW/,
+    );
+  });
+
+  test("the wrong kind", () => {
+    rejects(
+      () => check("CREATE PROCEDURE p() SELECT 1", "mysql", "view"),
+      /a procedure.*expected a view/,
+    );
+    rejects(
+      () => check("CREATE VIEW public.v AS SELECT 1", "postgres", "materialized_view"),
+      /a view.*expected a materialized view/,
+    );
+  });
+
+  test("a different name when editing", () => {
+    rejects(
+      () => check("CREATE VIEW w AS SELECT 1", "mysql", "view", { same: { name: "v" } }),
+      /Create it as new, then drop the old one/,
+    );
+    rejects(
+      () =>
+        check("CREATE VIEW public.w AS SELECT 1", "postgres", "view", { same: { name: "v" } }),
+      /Create it as new, then drop the old one/,
+    );
+    rejects(
+      () =>
+        check('CREATE VIEW public."V" AS SELECT 1', "postgres", "view", { same: { name: "v" } }),
+      /Create it as new/,
+    );
+  });
+
+  test("a PostgreSQL unqualified name", () => {
+    rejects(
+      () => check("CREATE VIEW v AS SELECT 1", "postgres", "view"),
+      /Qualify the name as `public\.v`/,
+    );
+  });
+
+  test("a name qualified with another schema or database", () => {
+    rejects(() => check("CREATE VIEW other.v AS SELECT 1", "mysql", "view"), /database/);
+    rejects(
+      () => check("CREATE VIEW other.v AS SELECT 1", "postgres", "view"),
+      /open here is "public"/,
+    );
+    rejects(() => check("CREATE VIEW a.b.v AS SELECT 1", "mysql", "view"), /name/);
+  });
+
+  test("IF NOT EXISTS and OR REPLACE on a materialized view", () => {
+    rejects(
+      () => check("CREATE PROCEDURE IF NOT EXISTS p() SELECT 1", "mysql", "procedure"),
+      /IF NOT EXISTS/,
+    );
+    rejects(
+      () =>
+        check(
+          "CREATE OR REPLACE MATERIALIZED VIEW public.m AS SELECT 1",
+          "postgres",
+          "materialized_view",
+        ),
+      /OR REPLACE/,
+    );
+  });
+
+  test("text over 1 MB", () => {
+    const text = `CREATE VIEW v AS SELECT '${"x".repeat(1_048_576)}'`;
+    rejects(() => check(text, "mysql", "view"), /1 MB/);
+  });
+});
+
+const checked = (kind: DefinitionKind, body: string, name = "x", orReplace = false) => ({
+  kind,
+  name,
+  orReplace,
+  body,
+});
+
+describe("buildDefinitionStatements create", () => {
+  test("sends the checked text as written", () => {
+    const body = "CREATE VIEW v AS SELECT 1";
+    expect(
+      buildDefinitionStatements("create", "mysql", {
+        checked: checked("view", body),
+        kind: "view",
+        schema: null,
+        name: "v",
+        args: null,
+      }),
+    ).toEqual({
+      statements: [body],
+      destructive: false,
+      destructiveReasons: [],
+      warnings: [],
+      atomic: false,
+    });
+  });
+
+  test("needs a checked definition", () => {
+    expect(() =>
+      buildDefinitionStatements("create", "mysql", {
+        checked: null,
+        kind: "view",
+        schema: null,
+        name: "v",
+        args: null,
+      }),
+    ).toThrow(SchemaError);
+  });
+});
+
+describe("buildDefinitionStatements replace", () => {
+  test("a view is normalised to CREATE OR REPLACE VIEW", () => {
+    const built = buildDefinitionStatements("replace", "mysql", {
+      checked: checked("view", "CREATE ALGORITHM=MERGE VIEW v AS SELECT 1", "v"),
+      kind: "view",
+      schema: null,
+      name: "v",
+      args: null,
+    });
+    expect(built.statements).toEqual(["CREATE OR REPLACE ALGORITHM=MERGE VIEW v AS SELECT 1"]);
+    expect(built.destructive).toBe(false);
+  });
+
+  test("a view that already says OR REPLACE is untouched", () => {
+    const body = "CREATE OR REPLACE VIEW public.v AS SELECT 1";
+    const built = buildDefinitionStatements("replace", "postgres", {
+      checked: checked("view", body, "v", true),
+      kind: "view",
+      schema: "public",
+      name: "v",
+      args: null,
+    });
+    expect(built.statements).toEqual([body]);
+  });
+
+  test("a PostgreSQL routine is CREATE OR REPLACE and not destructive", () => {
+    const built = buildDefinitionStatements("replace", "postgres", {
+      checked: checked(
+        "function",
+        "CREATE FUNCTION public.f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql",
+        "f",
+      ),
+      kind: "function",
+      schema: "public",
+      name: "f",
+      args: "",
+    });
+    expect(built).toEqual({
+      statements: [
+        "CREATE OR REPLACE FUNCTION public.f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql",
+      ],
+      destructive: false,
+      destructiveReasons: [],
+      warnings: [],
+      atomic: false,
+    });
+  });
+
+  test("a MySQL routine is dropped first, with two reasons", () => {
+    const built = buildDefinitionStatements("replace", "mysql", {
+      checked: checked("procedure", "CREATE PROCEDURE p() SELECT 1", "p"),
+      kind: "procedure",
+      schema: null,
+      name: "p",
+      args: null,
+    });
+    expect(built).toEqual({
+      statements: ["DROP PROCEDURE `p`", "CREATE PROCEDURE p() SELECT 1"],
+      destructive: true,
+      destructiveReasons: [
+        "Drops the procedure first; grants on it are lost.",
+        "If the create fails, the procedure stays dropped.",
+      ],
+      warnings: [],
+      atomic: false,
+    });
+    const fn = buildDefinitionStatements("replace", "mysql", {
+      checked: checked("function", "CREATE FUNCTION f() RETURNS INT RETURN 1", "f"),
+      kind: "function",
+      schema: null,
+      name: "f",
+      args: null,
+    });
+    expect(fn.statements[0]).toBe("DROP FUNCTION `f`");
+    expect(fn.destructiveReasons[0]).toBe("Drops the function first; grants on it are lost.");
+  });
+
+  test("a PostgreSQL materialized view is dropped and created atomically", () => {
+    const body = "CREATE MATERIALIZED VIEW public.mv AS SELECT 1";
+    const built = buildDefinitionStatements("replace", "postgres", {
+      checked: checked("materialized_view", body, "mv"),
+      kind: "materialized_view",
+      schema: "public",
+      name: "mv",
+      args: null,
+    });
+    expect(built).toEqual({
+      statements: ['DROP MATERIALIZED VIEW "public"."mv"', body],
+      destructive: true,
+      destructiveReasons: [
+        "Drops the materialized view first; its indexes must be recreated and its data is re-materialised.",
+      ],
+      warnings: [],
+      atomic: true,
+    });
+  });
+
+  test("needs a checked definition", () => {
+    expect(() =>
+      buildDefinitionStatements("replace", "mysql", {
+        checked: null,
+        kind: "view",
+        schema: null,
+        name: "v",
+        args: null,
+      }),
+    ).toThrow(SchemaError);
+  });
+});
+
+describe("buildDefinitionStatements drop", () => {
+  const drop = (dialect: Dialect, kind: DefinitionKind, name: string, args: string | null) =>
+    buildDefinitionStatements("drop", dialect, {
+      checked: null,
+      kind,
+      schema: dialect === "postgres" ? "public" : null,
+      name,
+      args,
+    });
+
+  test("never uses CASCADE", () => {
+    for (const built of [
+      drop("mysql", "view", "v", null),
+      drop("postgres", "materialized_view", "mv", null),
+      drop("mysql", "procedure", "p", null),
+    ]) {
+      expect(built.statements.join(" ")).not.toMatch(/CASCADE/i);
+      expect(built.destructive).toBe(true);
+      expect(built.atomic).toBe(false);
+    }
+  });
+
+  test("each kind and dialect", () => {
+    expect(drop("mysql", "view", "v", null).statements).toEqual(["DROP VIEW `v`"]);
+    expect(drop("mysql", "procedure", "p", null).statements).toEqual(["DROP PROCEDURE `p`"]);
+    expect(drop("mysql", "function", "f", null).statements).toEqual(["DROP FUNCTION `f`"]);
+    expect(drop("postgres", "view", "v", null).statements).toEqual(['DROP VIEW "public"."v"']);
+    expect(drop("postgres", "materialized_view", "mv", null).statements).toEqual([
+      'DROP MATERIALIZED VIEW "public"."mv"',
+    ]);
+  });
+
+  test("PostgreSQL routines carry their identity arguments", () => {
+    expect(drop("postgres", "function", "price", "integer").statements).toEqual([
+      'DROP FUNCTION "public"."price"(integer)',
+    ]);
+    expect(drop("postgres", "procedure", "run", "").statements).toEqual([
+      'DROP PROCEDURE "public"."run"()',
+    ]);
+    expect(drop("postgres", "function", "f", "a integer, b text").statements).toEqual([
+      'DROP FUNCTION "public"."f"(a integer, b text)',
+    ]);
+  });
+
+  test("identity arguments can't end the statement", () => {
+    for (const args of ["integer); DROP TABLE t; --", "integer) CASCADE --", "a -- x"]) {
+      expect(() => drop("postgres", "function", "f", args)).toThrow(SchemaError);
+    }
+  });
+
+  test("names are quoted", () => {
+    expect(drop("mysql", "view", "we`ird", null).statements).toEqual(["DROP VIEW `we``ird`"]);
+  });
+});
