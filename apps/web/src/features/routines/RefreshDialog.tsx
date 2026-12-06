@@ -24,12 +24,14 @@ export function RefreshDialog({ target, db, details, onClose }: RefreshDialogPro
   const [concurrently, setConcurrently] = useState(details.canRefreshConcurrently);
   const refresh = useViewRefresh(target, db);
   const screen = useScreenRun(target, db, REFRESH_ROWS);
-  const statement = refreshStatement(details.ref, concurrently);
+  // The details refetch after a refresh; CONCURRENTLY is sent only while they still allow it.
+  const concurrent = concurrently && details.canRefreshConcurrently;
+  const statement = refreshStatement(details.ref, concurrent);
   const started = screen.phase.phase !== "idle";
 
   function start() {
     screen.start(statement, (ids) =>
-      refresh.mutateAsync({ ref: details.ref, concurrently, ...ids }),
+      refresh.mutateAsync({ ref: details.ref, concurrently: concurrent, ...ids }),
     );
   }
 
@@ -60,7 +62,7 @@ export function RefreshDialog({ target, db, details, onClose }: RefreshDialogPro
           <pre className="overflow-x-auto rounded-md border border-rule bg-white px-3 py-2 font-mono text-sm whitespace-pre-wrap break-all">
             {statement}
           </pre>
-          {!concurrently && (
+          {!concurrent && (
             <p role="status" className="border-l-2 border-flag pl-4">
               This refresh blocks reads of the view until it finishes.
             </p>

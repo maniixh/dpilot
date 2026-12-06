@@ -14,6 +14,7 @@ import {
   gapLabel,
   isBusy,
   markCancelling,
+  multiResultStatements,
   outcomeKey,
   outcomeTitle,
   planFileRun,
@@ -21,6 +22,7 @@ import {
   runSummary,
   runTarget,
   settleRun,
+  statementLabel,
   windowOutcomes,
 } from "./editor-model.ts";
 
@@ -176,6 +178,25 @@ describe("outcomeKey", () => {
         affected: 2,
       }),
     ).toBe("Statement 1, result 2 · 2 rows affected");
+  });
+
+  test("every result of a statement with several is named the same way", () => {
+    const outcomes = [
+      { ...rows(0, 0), kind: "affected" as const, command: null, affected: 0 },
+      rows(1, 2, 0),
+      rows(1, 3, 1),
+      rows(2, 1, 0),
+    ];
+    const multi = multiResultStatements(outcomes);
+    expect([...multi]).toEqual([1]);
+    expect(outcomes.map((outcome) => outcomeTitle(outcome, multi))).toEqual([
+      "Statement 1 · 0 rows affected",
+      "Statement 2, result 1 · 2 rows",
+      "Statement 2, result 2 · 3 rows",
+      "Result 3 · 1 row",
+    ]);
+    expect(statementLabel(rows(1, 2, 0), multi)).toBe("Statement 2, result 1");
+    expect(statementLabel(rows(2, 1, 0), multi)).toBe("Statement 3");
   });
 });
 

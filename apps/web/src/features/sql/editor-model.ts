@@ -69,24 +69,44 @@ export function outcomeKey(outcome: StatementOutcome): string {
   return `${outcome.index}.${outcome.resultSet}`;
 }
 
-/** "Statement 1" or, for a later result set of a `CALL`, "Statement 1, result 2". */
-export function statementLabel(outcome: StatementOutcome): string {
+/** Statements (by index) that produced more than one result set, such as a `CALL`. */
+export function multiResultStatements(
+  outcomes: readonly Pick<StatementOutcome, "index" | "resultSet">[],
+): ReadonlySet<number> {
+  return new Set(outcomes.filter((o) => o.resultSet > 0).map((o) => o.index));
+}
+
+const NONE: ReadonlySet<number> = new Set();
+
+/**
+ * "Statement 1" or, for every result set of a statement that returned several (`multi`),
+ * "Statement 1, result 2". A later result set is always numbered, even without `multi`.
+ */
+export function statementLabel(
+  outcome: StatementOutcome,
+  multi: ReadonlySet<number> = NONE,
+): string {
   const n = outcome.index + 1;
-  return outcome.resultSet > 0
+  return outcome.resultSet > 0 || multi.has(outcome.index)
     ? `Statement ${n}, result ${outcome.resultSet + 1}`
     : `Statement ${n}`;
 }
 
-export function outcomeTitle(outcome: StatementOutcome): string {
+export function outcomeTitle(
+  outcome: StatementOutcome,
+  multi: ReadonlySet<number> = NONE,
+): string {
+  const label = statementLabel(outcome, multi);
   switch (outcome.kind) {
     case "rows": {
-      const label = outcome.resultSet > 0 ? statementLabel(outcome) : `Result ${outcome.index + 1}`;
-      return `${label} · ${plural(outcome.rows.length, "row")}`;
+      const title =
+        outcome.resultSet > 0 || multi.has(outcome.index) ? label : `Result ${outcome.index + 1}`;
+      return `${title} · ${plural(outcome.rows.length, "row")}`;
     }
     case "affected":
-      return `${statementLabel(outcome)} · ${plural(outcome.affected, "row")} affected`;
+      return `${label} · ${plural(outcome.affected, "row")} affected`;
     case "error":
-      return `${statementLabel(outcome)} · Error`;
+      return `${label} · Error`;
   }
 }
 

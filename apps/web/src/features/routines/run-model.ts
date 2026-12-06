@@ -111,6 +111,7 @@ export function setValue(draft: RunDraft, index: number, value: RoutineValue): R
 }
 
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const byteLength = (text: string) => new TextEncoder().encode(text).length;
 
 function emptyMessage(kind: InputKind, label: string): string | null {
@@ -157,6 +158,8 @@ export function validateDraft(details: RoutineDetails, draft: RunDraft): string 
       continue;
     }
     if (kind === "number" && !NUMBER.test(text)) return `Enter a number for ${label}.`;
+    // A date input can only show this shape, so anything else (a remembered draft) is asked again.
+    if (kind === "date" && !DATE.test(text)) return `Enter a date for ${label} as YYYY-MM-DD.`;
     if (kind === "boolean" && text !== "true" && text !== "false") {
       return `Choose true or false for ${label}.`;
     }
@@ -181,6 +184,32 @@ function namedAfterDefault(details: RoutineDetails, draft: RunDraft): string | n
     }
   }
   return null;
+}
+
+/** What the preview shows, and the form it was built from. */
+export interface PreviewState {
+  /** What the form holds now. */
+  draft: RunDraft;
+  /** The (debounced) draft the preview was asked for. */
+  settled: RunDraft;
+  /** The statements the server built for `settled`, when it has answered. */
+  statements: string[] | undefined;
+  /** The statements shown are still those of an earlier draft. */
+  placeholder: boolean;
+  fetching: boolean;
+  failed: boolean;
+}
+
+/**
+ * The script Run may send: only the statement on screen, and only once it was built from what
+ * the form holds now. Null while the preview is catching up, failed or invalid.
+ */
+export function runnableStatement(details: RoutineDetails, preview: PreviewState): string | null {
+  const { draft, settled, statements } = preview;
+  if (settled !== draft || statements === undefined) return null;
+  if (preview.placeholder || preview.fetching || preview.failed) return null;
+  if (validateDraft(details, settled) !== null) return null;
+  return statements.join(";\n");
 }
 
 /** Just the storage calls drafts need, so tests can pass a map. */

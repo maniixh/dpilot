@@ -9,6 +9,7 @@ import {
   errorRange,
   formatDuration,
   gapLabel,
+  multiResultStatements,
   outcomeKey,
   outcomeTitle,
   type ResultItem,
@@ -97,6 +98,7 @@ function RunResults(props: {
 }) {
   const { run, source, dialect, highlightable, onHighlight } = props;
   const items = useMemo(() => windowOutcomes(run), [run]);
+  const multi = useMemo(() => multiResultStatements(run.outcomes), [run]);
   const [selected, setSelected] = useState(() => defaultSelection(items));
   const tabs = useRef<HTMLDivElement>(null);
 
@@ -163,21 +165,27 @@ function RunResults(props: {
                 <ResultTab
                   key={outcomeKey(item.outcome)}
                   outcome={item.outcome}
+                  multi={multi}
                   selected={outcomeKey(item.outcome) === selected}
                   onSelect={() => setSelected(outcomeKey(item.outcome))}
                 />
               ),
             )}
           </div>
-          {outcome !== undefined && <OutcomePanel outcome={outcome} />}
+          {outcome !== undefined && <OutcomePanel outcome={outcome} multi={multi} />}
         </>
       )}
     </section>
   );
 }
 
-function ResultTab(props: { outcome: StatementOutcome; selected: boolean; onSelect: () => void }) {
-  const { outcome, selected } = props;
+function ResultTab(props: {
+  outcome: StatementOutcome;
+  multi: ReadonlySet<number>;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const { outcome, multi, selected } = props;
   return (
     <button
       type="button"
@@ -190,12 +198,13 @@ function ResultTab(props: { outcome: StatementOutcome; selected: boolean; onSele
         selected ? "border-ink font-medium" : "border-transparent text-slate hover:text-ink"
       } ${outcome.kind === "error" ? "text-down!" : ""}`}
     >
-      {outcomeTitle(outcome)}
+      {outcomeTitle(outcome, multi)}
     </button>
   );
 }
 
-function OutcomePanel({ outcome }: { outcome: StatementOutcome }) {
+function OutcomePanel(props: { outcome: StatementOutcome; multi: ReadonlySet<number> }) {
+  const { outcome, multi } = props;
   return (
     <div role="tabpanel" className="flex flex-col gap-3">
       <p className="flex items-baseline gap-3">
@@ -228,7 +237,7 @@ function OutcomePanel({ outcome }: { outcome: StatementOutcome }) {
             <ResultGrid
               columns={outcome.columns}
               rows={outcome.rows}
-              label={`Rows of ${statementLabel(outcome).toLowerCase()}`}
+              label={`Rows of ${statementLabel(outcome, multi).toLowerCase()}`}
             />
             {outcome.truncated && (
               <p role="status" className="border-l-2 border-flag pl-4 text-sm">

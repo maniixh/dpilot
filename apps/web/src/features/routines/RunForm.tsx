@@ -21,6 +21,7 @@ import {
   type RunDraft,
   recallDraft,
   rememberDraft,
+  runnableStatement,
   setValue,
   validateDraft,
 } from "./run-model.ts";
@@ -83,6 +84,16 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
   );
   const statement = useRoutineStatement(target, db, request);
   const sql = request === null ? null : (statement.data?.statements.join(";\n") ?? null);
+  // Run sends only the statement on screen, so it waits until that matches the form.
+  const runnable = runnableStatement(details, {
+    draft,
+    settled,
+    statements: request === null ? undefined : statement.data?.statements,
+    placeholder: statement.isPlaceholderData,
+    fetching: statement.isFetching,
+    failed: statement.isError,
+  });
+  const canRun = runnable !== null && !refused && !screen.busy;
   const inputs = inputParams(details);
 
   function change(index: number, value: RoutineValue) {
@@ -99,9 +110,10 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
   }
 
   function start() {
-    if (problem !== null || refused || screen.busy) return;
-    const values = draft.values;
-    screen.start(sql ?? "", (ids) =>
+    if (runnable === null || refused || screen.busy) return;
+    // The values the shown statement was built from, sent with it.
+    const values = settled.values;
+    screen.start(runnable, (ids) =>
       run.mutateAsync({ routine: details.ref, values, maxRows: MAX_ROWS, ...ids }),
     );
   }
@@ -192,7 +204,7 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
         <button
           type="button"
           onClick={start}
-          disabled={problem !== null || refused || screen.busy}
+          disabled={!canRun}
           className={buttonClass.primary}
         >
           Run

@@ -8,6 +8,7 @@ import {
   recallDraft,
   refreshStatement,
   rememberDraft,
+  runnableStatement,
   setValue,
   validateDraft,
 } from "./run-model.ts";
@@ -152,6 +153,36 @@ describe("run model", () => {
     expect(recallDraft(other, storage)).toBeNull();
     storage.setItem(other, "not json");
     expect(recallDraft(other, storage)).toBeNull();
+  });
+
+  test("validateDraft wants a date input's value as YYYY-MM-DD", () => {
+    const dated = details([param("since", "date")]);
+    expect(validateDraft(dated, { values: [{ kind: "value", text: "2026-01-31" }] })).toBeNull();
+    expect(validateDraft(dated, { values: [{ kind: "value", text: "31/01/2026" }] })).toBe(
+      "Enter a date for since as YYYY-MM-DD.",
+    );
+  });
+
+  test("runs only the statement shown, once it matches the form", () => {
+    const draft = { values: [{ kind: "value" as const, text: "10" }] };
+    const shown = {
+      draft,
+      settled: draft,
+      statements: ["SET @a = 1", "CALL p(@a)"],
+      placeholder: false,
+      fetching: false,
+      failed: false,
+    };
+    expect(runnableStatement(mysqlProc, shown)).toBe("SET @a = 1;\nCALL p(@a)");
+    // The form changed and the preview hasn't caught up.
+    const edited = { values: [{ kind: "value" as const, text: "11" }] };
+    expect(runnableStatement(mysqlProc, { ...shown, draft: edited })).toBeNull();
+    expect(runnableStatement(mysqlProc, { ...shown, statements: undefined })).toBeNull();
+    expect(runnableStatement(mysqlProc, { ...shown, placeholder: true })).toBeNull();
+    expect(runnableStatement(mysqlProc, { ...shown, fetching: true })).toBeNull();
+    expect(runnableStatement(mysqlProc, { ...shown, failed: true })).toBeNull();
+    const bad = { values: [{ kind: "value" as const, text: "ten" }] };
+    expect(runnableStatement(mysqlProc, { ...shown, draft: bad, settled: bad })).toBeNull();
   });
 
   test("refreshStatement quotes the view and adds CONCURRENTLY when asked", () => {
