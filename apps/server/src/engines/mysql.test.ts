@@ -41,10 +41,19 @@ test("groups tables, views and routines", async () => {
   const groups = await createMysqlAdapter(config, sql.factory, ctx).objects("app", null);
   expect(groups).toEqual({
     tables: ["orders"],
-    views: ["totals"],
-    procedures: ["refresh"],
-    functions: ["tax"],
+    views: [{ name: "totals", materialized: false }],
+    procedures: [{ name: "refresh", args: null }],
+    functions: [{ name: "tax", args: null }],
   });
+});
+
+test("MySQL routines have null args", async () => {
+  sql.respond(/ROUTINES/, [
+    { name: "tax", type: "FUNCTION" },
+    { name: "tax2", type: "FUNCTION" },
+  ]);
+  const groups = await createMysqlAdapter(config, sql.factory, ctx).objects("app", null);
+  expect(groups.functions.map((entry) => entry.args)).toEqual([null, null]);
 });
 
 test("passes the database only as a parameter", async () => {

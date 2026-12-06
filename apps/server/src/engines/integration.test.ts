@@ -233,9 +233,9 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
       try {
         expect(await adapter.objects("app", schema)).toEqual({
           tables: ["orders"],
-          views: ["order_ids"],
-          procedures: ["touch_orders"],
-          functions: ["one"],
+          views: [{ name: "order_ids", materialized: false }],
+          procedures: [{ name: "touch_orders", args: fixture.engine === "postgres" ? "" : null }],
+          functions: [{ name: "one", args: fixture.engine === "postgres" ? "" : null }],
         });
       } finally {
         await adapter.close();

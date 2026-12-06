@@ -71,17 +71,54 @@ test("groups tables, views and routines in a schema", async () => {
     { name: "cache", kind: "m" },
   ]);
   sql.respond(/pg_proc/, [
-    { name: "tax", kind: "f" },
-    { name: "refresh", kind: "p" },
+    { name: "tax", kind: "f", args: "amount numeric" },
+    { name: "refresh", kind: "p", args: "" },
   ]);
   const groups = await createPostgresAdapter(config, sql.factory, ctx).objects("app", "sales");
   expect(groups).toEqual({
     tables: ["orders", "parts"],
-    views: ["totals", "cache"],
-    procedures: ["refresh"],
-    functions: ["tax"],
+    views: [
+      { name: "totals", materialized: false },
+      { name: "cache", materialized: true },
+    ],
+    procedures: [{ name: "refresh", args: "" }],
+    functions: [{ name: "tax", args: "amount numeric" }],
   });
   for (const call of sql.calls) expect(call.params).toEqual(["sales"]);
+});
+
+test("flags materialized views", async () => {
+  sql.respond(/pg_class/, [
+    { name: "plain", kind: "v" },
+    { name: "cached", kind: "m" },
+  ]);
+  const groups = await createPostgresAdapter(config, sql.factory, ctx).objects("app", null);
+  expect(groups.views).toEqual([
+    { name: "plain", materialized: false },
+    { name: "cached", materialized: true },
+  ]);
+});
+
+test("lists PostgreSQL overloads separately with identity arguments", async () => {
+  sql.respond(/pg_proc/, [
+    { name: "tax", kind: "f", args: "amount numeric" },
+    { name: "tax", kind: "f", args: "amount numeric, rate numeric" },
+  ]);
+  const groups = await createPostgresAdapter(config, sql.factory, ctx).objects("app", null);
+  expect(groups.functions).toEqual([
+    { name: "tax", args: "amount numeric" },
+    { name: "tax", args: "amount numeric, rate numeric" },
+  ]);
+  const text = sql.calls.find((call) => /pg_proc/.test(call.text))?.text ?? "";
+  expect(text).toContain("pg_get_function_identity_arguments(p.oid)");
+});
+
+test("hides extension-owned functions", async () => {
+  await createPostgresAdapter(config, sql.factory, ctx).objects("app", null);
+  const text = sql.calls.find((call) => /pg_proc/.test(call.text))?.text ?? "";
+  expect(text).toContain("NOT EXISTS");
+  expect(text).toContain("pg_depend");
+  expect(text).toContain("d.deptype = 'e'");
 });
 
 test("defaults to the public schema", async () => {

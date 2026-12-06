@@ -101,11 +101,16 @@ export function createMysqlAdapter(
         );
         const names = (rows: typeof tables, types: string[]) =>
           rows.filter((row) => types.includes(row.type)).map((row) => row.name);
+        const entries = (types: string[]) =>
+          names(routines, types).map((name) => ({ name, args: null }));
         return {
           tables: names(tables, ["BASE TABLE"]),
-          views: names(tables, ["VIEW", "SYSTEM VIEW"]),
-          procedures: names(routines, ["PROCEDURE"]),
-          functions: names(routines, ["FUNCTION"]),
+          views: names(tables, ["VIEW", "SYSTEM VIEW"]).map((name) => ({
+            name,
+            materialized: false,
+          })),
+          procedures: entries(["PROCEDURE"]),
+          functions: entries(["FUNCTION"]),
         };
       }),
 

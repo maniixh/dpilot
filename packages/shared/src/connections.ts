@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type EngineId, engineIdSchema } from "./catalog.ts";
+import { routineEntrySchema, viewEntrySchema } from "./routines.ts";
 
 export const tlsModeSchema = z.enum(["off", "require", "verify"]);
 export type TlsMode = z.infer<typeof tlsModeSchema>;
@@ -118,12 +119,15 @@ export interface SchemaEntry {
   name: string;
 }
 
-export interface ObjectGroups {
-  tables: string[];
-  views: string[];
-  procedures: string[];
-  functions: string[];
-}
+export const objectGroupsSchema = z
+  .object({
+    tables: z.array(z.string()),
+    views: z.array(viewEntrySchema),
+    procedures: z.array(routineEntrySchema),
+    functions: z.array(routineEntrySchema),
+  })
+  .strict();
+export type ObjectGroups = z.infer<typeof objectGroupsSchema>;
 
 export type TargetErrorCode =
   | "target_not_found"

@@ -4,6 +4,8 @@ import {
   dialectOf,
   type EngineId,
   getEngine,
+  type ObjectGroups,
+  routineLabel,
   type TargetSummary,
 } from "@dpilot/shared";
 import { type ReactNode, useEffect } from "react";
@@ -398,6 +400,24 @@ const OBJECT_KINDS = [
   { key: "functions", label: "Functions" },
 ] as const;
 
+function objectEntries(groups: ObjectGroups, key: (typeof OBJECT_KINDS)[number]["key"]) {
+  if (key === "tables") {
+    return groups.tables.map((name) => ({ name, label: name, materialized: false }));
+  }
+  if (key === "views") {
+    return groups.views.map((view) => ({
+      name: view.name,
+      label: view.name,
+      materialized: view.materialized,
+    }));
+  }
+  return groups[key].map((entry) => ({
+    name: entry.name,
+    label: routineLabel(entry),
+    materialized: false,
+  }));
+}
+
 function tableMenu(target: string, db: string, schema: string | null, table: string) {
   const ref = { schema, table };
   const flow = (action: TableAction) => (close: () => void) => (
@@ -445,20 +465,21 @@ function Objects({
             hint={groups[kind.key].length}
             expandable
           >
-            {groups[kind.key].map((name) => (
+            {objectEntries(groups, kind.key).map((entry) => (
               <TreeNode
-                key={name}
-                id={nodeId([...base, kind.key, name])}
-                label={name}
+                key={entry.label}
+                id={nodeId([...base, kind.key, entry.label])}
+                label={entry.label}
+                hint={entry.materialized ? "materialized" : undefined}
                 href={
                   kind.key === "tables" || kind.key === "views"
-                    ? tableHref(target, db, schema, name)
+                    ? tableHref(target, db, schema, entry.name)
                     : undefined
                 }
                 expandable={false}
                 menu={
                   kind.key === "tables" && !readOnly
-                    ? tableMenu(target, db, schema, name)
+                    ? tableMenu(target, db, schema, entry.name)
                     : undefined
                 }
               />

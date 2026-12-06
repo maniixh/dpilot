@@ -1,4 +1,4 @@
-import { getEngine, type ObjectGroups } from "@dpilot/shared";
+import { getEngine, type ObjectGroups, routineLabel } from "@dpilot/shared";
 import { Link } from "wouter";
 import { useObjects, useSchemas } from "../../api/explorer.ts";
 import { buttonClass } from "../../ui/button.ts";
@@ -11,6 +11,34 @@ const GROUPS = [
   { key: "procedures", label: "Procedures", empty: "No procedures." },
   { key: "functions", label: "Functions", empty: "No functions." },
 ] as const;
+
+function groupEntries(groups: ObjectGroups, key: (typeof GROUPS)[number]["key"]) {
+  if (key === "tables") {
+    return groups.tables.map((name) => ({
+      key: name,
+      name,
+      label: name,
+      linked: true,
+      materialized: false,
+    }));
+  }
+  if (key === "views") {
+    return groups.views.map((view) => ({
+      key: view.name,
+      name: view.name,
+      label: view.name,
+      linked: true,
+      materialized: view.materialized,
+    }));
+  }
+  return groups[key].map((entry) => ({
+    key: routineLabel(entry),
+    name: entry.name,
+    label: routineLabel(entry),
+    linked: false,
+    materialized: false,
+  }));
+}
 
 const GROUP_HEADING =
   "flex items-baseline justify-between border-b border-rule pb-2 text-lg font-semibold";
@@ -111,17 +139,20 @@ function Groups({
             <p className="py-3 text-slate">{group.empty}</p>
           ) : (
             <ul className="divide-y divide-rule">
-              {groups[group.key].map((name) => (
-                <li key={name} className="py-2 font-mono text-sm break-all">
-                  {group.key === "tables" || group.key === "views" ? (
+              {groupEntries(groups, group.key).map((entry) => (
+                <li key={entry.key} className="py-2 font-mono text-sm break-all">
+                  {entry.linked ? (
                     <Link
-                      href={tableHref(target, db, schema, name)}
+                      href={tableHref(target, db, schema, entry.name)}
                       className="underline-offset-4 hover:underline"
                     >
-                      {name}
+                      {entry.label}
                     </Link>
                   ) : (
-                    name
+                    entry.label
+                  )}
+                  {entry.materialized && (
+                    <span className="ml-2 font-sans text-xs text-slate">materialized</span>
                   )}
                 </li>
               ))}

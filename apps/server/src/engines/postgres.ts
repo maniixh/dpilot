@@ -20,9 +20,14 @@ const SCHEMAS_SQL = `SELECT nspname AS name FROM pg_namespace
 const RELATIONS_SQL = `SELECT c.relname AS name, c.relkind::text AS kind
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm') ORDER BY c.relname`;
-const ROUTINES_SQL = `SELECT DISTINCT p.proname AS name, p.prokind::text AS kind
+const ROUTINES_SQL = `SELECT p.proname AS name, p.prokind::text AS kind,
+    pg_get_function_identity_arguments(p.oid) AS args
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') ORDER BY p.proname`;
+  WHERE n.nspname = $1 AND p.prokind IN ('f', 'p')
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass
+        AND d.objid = p.oid AND d.deptype = 'e')
+  ORDER BY p.proname, args`;
 
 const infoRow = z.object({
   version: textish,
@@ -40,6 +45,7 @@ const variableRow = z.object({
 const databaseRow = z.object({ name: textish, browsable: z.boolean() });
 const schemaRow = z.object({ name: textish });
 const objectRow = z.object({ name: textish, kind: textish });
+const routineRow = z.object({ name: textish, kind: textish, args: textish });
 
 /** Postgres sessions are bound to one database, so the adapter keeps one client per database. */
 export function createPostgresAdapter(
@@ -108,14 +114,18 @@ export function createPostgresAdapter(
       run(async (): Promise<ObjectGroups> => {
         const params = [schema ?? "public"];
         const relations = parseRows(objectRow, await sql(db).query(RELATIONS_SQL, params));
-        const routines = parseRows(objectRow, await sql(db).query(ROUTINES_SQL, params));
-        const names = (rows: typeof relations, kinds: string[]) =>
-          rows.filter((row) => kinds.includes(row.kind)).map((row) => row.name);
+        const routines = parseRows(routineRow, await sql(db).query(ROUTINES_SQL, params));
+        const names = (kinds: string[]) =>
+          relations.filter((row) => kinds.includes(row.kind)).map((row) => row.name);
+        const entries = (kind: string) =>
+          routines.filter((row) => row.kind === kind).map(({ name, args }) => ({ name, args }));
         return {
-          tables: names(relations, ["r", "p"]),
-          views: names(relations, ["v", "m"]),
-          procedures: names(routines, ["p"]),
-          functions: names(routines, ["f"]),
+          tables: names(["r", "p"]),
+          views: relations
+            .filter((row) => row.kind === "v" || row.kind === "m")
+            .map((row) => ({ name: row.name, materialized: row.kind === "m" })),
+          procedures: entries("p"),
+          functions: entries("f"),
         };
       }),
 
