@@ -48,10 +48,11 @@ export function useTargets() {
   });
 }
 
-export function useServerInfo(target: string) {
+export function useServerInfo(target: string, enabled = true) {
   return useQuery({
     queryKey: [...explorerKeys.target(target), "info"],
     queryFn: () => explorerRequests.info(target),
+    enabled,
     retry: retryUnlessClientError,
   });
 }

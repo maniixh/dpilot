@@ -17,6 +17,8 @@ interface ReviewFlowProps {
   /** The table changed under the draft; the caller shows its Reload banner. */
   onStale?: (text: string) => void;
   applyLabel?: string;
+  /** Passed to the failure dialog: what a partly applied change left behind. */
+  failureNote?: string;
 }
 
 const failureText = (failure: SchemaFailure): string =>
@@ -115,6 +117,7 @@ export function ReviewFlow(props: ReviewFlowProps) {
           failure={phase.failure}
           onOpenInEditor={props.onOpenInEditor}
           onClose={props.onCancel}
+          {...(props.failureNote === undefined ? {} : { appliedNote: props.failureNote })}
         />
       );
     case "ready":

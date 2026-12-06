@@ -6,7 +6,7 @@ import {
   type RoutineRef,
   routineLabel,
 } from "@dpilot/shared";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { useIsReadOnlyTarget } from "../../api/connections.ts";
 import { useRoutine } from "../../api/definitions.ts";
@@ -14,12 +14,14 @@ import { buttonClass } from "../../ui/button.ts";
 import { Fact, Facts } from "../../ui/Facts.tsx";
 import {
   databaseHref,
+  editDefinitionHref,
   parseRoutineTab,
   ROUTINE_TABS,
   type RoutineTab,
   routineHref,
 } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
+import { DropDefinitionFlow } from "./DropDefinitionFlow.tsx";
 import { draftKey } from "./run-model.ts";
 import { RunForm } from "./RunForm.tsx";
 import { SCREEN_PANEL_ID, ScreenTabs, screenTabId } from "./ScreenTabs.tsx";
@@ -52,6 +54,7 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
   const query = useRoutine(target, db, routine);
   const readOnly = useIsReadOnlyTarget(target);
   const details = query.data;
+  const [dropping, setDropping] = useState(false);
   const requested = parseRoutineTab(useSearch());
   // Trigger functions only run from their triggers, so they have no Run tab. Until the details
   // load, a link to Run keeps its tab rather than flashing Details.
@@ -73,6 +76,11 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
     : routine.kind === "procedure"
       ? "Procedure"
       : "Function";
+  const editHref = (args: string | null) =>
+    editDefinitionHref(target, db, schema, routine.kind, routine.name, args);
+  // Not on read-only connections, nor for a trigger function Dpilot manages from the table.
+  const editable =
+    details !== undefined && summary !== undefined && !readOnly && !details.managedTrigger;
 
   return (
     <div className="flex flex-col gap-5">
@@ -84,6 +92,30 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
           {routineLabel(routine)}
         </h1>
         <p className="mt-1 text-slate">{`${kind} in ${where}${server}`}</p>
+        {editable && (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            {details.definition !== null && (
+              <Link href={editHref(details.ref.args)} className={`${buttonClass.secondary} py-1.5`}>
+                Edit
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => setDropping(true)}
+              className={`${buttonClass.secondary} py-1.5`}
+            >
+              Drop…
+            </button>
+          </div>
+        )}
+        {dropping && details !== undefined && summary !== undefined && (
+          <DropDefinitionFlow
+            object={{ target, db, ...details.ref }}
+            engine={summary.engine}
+            version={details.version}
+            onClose={() => setDropping(false)}
+          />
+        )}
       </header>
 
       <ScreenTabs

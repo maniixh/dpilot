@@ -22,6 +22,12 @@ import { shellView } from "./features/status/shell.ts";
 import { type SessionState, useSession } from "./session/use-session.ts";
 import { useMediaQuery } from "./ui/use-media-query.ts";
 
+// Both hold CodeMirror, which stays out of the main chunk.
+const DefinitionEditorScreen = lazy(() =>
+  import("./features/routines/DefinitionEditor.tsx").then((module) => ({
+    default: module.DefinitionEditorScreen,
+  })),
+);
 const EditorScreen = lazy(() =>
   import("./features/sql/EditorScreen.tsx").then((module) => ({ default: module.EditorScreen })),
 );
@@ -51,6 +57,8 @@ export function App() {
     (route?.kind === "table" ||
       route?.kind === "view" ||
       route?.kind === "routine" ||
+      route?.kind === "definition-new" ||
+      route?.kind === "definition-edit" ||
       route?.kind === "editor" ||
       route?.kind === "new-table");
   const width = fullWidth ? "max-w-none" : appView ? "max-w-7xl" : "max-w-5xl";
@@ -159,10 +167,22 @@ function ExplorerScreen() {
           routine={path.ref}
         />
       );
-    // The definition editor comes with its own screen in a later step.
     case "definition-new":
-    case "definition-edit":
-      return <NotFound />;
+    case "definition-edit": {
+      const edit = path.kind === "definition-edit" ? { name: path.name, args: path.args } : null;
+      return (
+        <Suspense fallback={<p className="text-slate">Loading…</p>}>
+          <DefinitionEditorScreen
+            key={JSON.stringify([path.target, path.db, path.schema, path.definitionKind, edit])}
+            target={path.target}
+            db={path.db}
+            schema={path.schema}
+            kind={path.definitionKind}
+            edit={edit}
+          />
+        </Suspense>
+      );
+    }
     case "new-table":
       return (
         <CreateTableScreen

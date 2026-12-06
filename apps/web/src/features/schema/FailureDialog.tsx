@@ -28,6 +28,8 @@ export function FailureDialog(props: {
   failure: DdlFailure;
   onOpenInEditor: OpenInEditor;
   onClose: () => void;
+  /** What the applied statements left behind; the default speaks of a table draft. */
+  appliedNote?: string;
 }) {
   const { failure } = props;
   const [error, setError] = useState<string | null>(null);
@@ -50,8 +52,8 @@ export function FailureDialog(props: {
           <StatementList label="Not run" statements={failure.notRun} />
           {failure.applied.length > 0 && (
             <p className="mt-4 text-slate">
-              The applied statements stay in effect. Your draft hasn't changed; reload the table to
-              see its current structure.
+              {props.appliedNote ??
+                "The applied statements stay in effect. Your draft hasn't changed; reload the table to see its current structure."}
             </p>
           )}
           {error !== null && (

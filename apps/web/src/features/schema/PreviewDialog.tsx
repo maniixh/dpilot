@@ -79,7 +79,7 @@ export function PreviewDialog(props: PreviewDialogProps) {
               onClick={props.onApply}
               className={preview.destructive ? buttonClass.danger : buttonClass.primary}
             >
-              {pending ? "Applyingâ€¦" : label}
+              {pending ? "Applying…" : label}
             </button>
           </div>
         </>

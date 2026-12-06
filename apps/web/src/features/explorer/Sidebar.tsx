@@ -10,9 +10,18 @@ import { type ReactNode, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { ApiError } from "../../api/client.ts";
 import { useConnections } from "../../api/connections.ts";
-import { useDatabases, useObjects, useSchemas, useTargets } from "../../api/explorer.ts";
+import {
+  useDatabases,
+  useObjects,
+  useSchemas,
+  useServerInfo,
+  useTargets,
+} from "../../api/explorer.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { Modal } from "../../ui/Modal.tsx";
+import type { DefinitionObject } from "../routines/definition-model.ts";
+import { DropDefinitionFlow } from "../routines/DropDefinitionFlow.tsx";
+import { type NewDefinitionKind, newDefinitionKinds } from "../routines/templates.ts";
 import {
   type DatabaseAction,
   DatabaseOpFlow,
@@ -20,8 +29,20 @@ import {
   SchemaOpFlow,
 } from "../schema/DatabaseDialogs.tsx";
 import { type TableAction, TableOpFlow } from "../schema/TableOpFlow.tsx";
-import { OBJECT_GROUPS, objectEntries } from "./object-entries.ts";
-import { databaseHref, editorHref, newTableHref, targetHref } from "./paths.ts";
+import {
+  OBJECT_GROUPS,
+  type ObjectEntry,
+  type ObjectGroupKey,
+  objectEntries,
+} from "./object-entries.ts";
+import {
+  databaseHref,
+  editDefinitionHref,
+  editorHref,
+  newDefinitionHref,
+  newTableHref,
+  targetHref,
+} from "./paths.ts";
 import type { RowMenuItem } from "./RowMenu.tsx";
 import { Tree, TreeEmpty, TreeNode, TreeStatus } from "./TreeNode.tsx";
 import { nodeId } from "./tree-model.ts";
@@ -284,10 +305,30 @@ function Databases({
   );
 }
 
+const NEW_LABELS: Record<NewDefinitionKind, string> = {
+  view: "New view",
+  procedure: "New procedure",
+  function: "New function",
+};
+
+/** "New view", "New procedure" and "New function", each opening the editor with a template. */
+function newDefinitionItems(
+  target: string,
+  db: string,
+  schema: string | null,
+  kinds: readonly NewDefinitionKind[],
+): RowMenuItem[] {
+  return kinds.map((kind) => ({
+    label: NEW_LABELS[kind],
+    render: (close) => <GoTo href={newDefinitionHref(target, db, schema, kind)} onDone={close} />,
+  }));
+}
+
 function databaseMenu(
   target: string,
   engine: EngineId,
   db: string,
+  kinds: readonly NewDefinitionKind[],
 ): { subject: string; items: RowMenuItem[] } {
   const dialect = dialectOf(engine);
   const flow = (action: DatabaseAction) => (close: () => void) => (
@@ -299,6 +340,7 @@ function databaseMenu(
       label: "New table",
       render: (close) => <GoTo href={newTableHref(target, db, null)} onDone={close} />,
     });
+    items.push(...newDefinitionItems(target, db, null, kinds));
     items.push({ label: "Change character set…", render: flow("alter") });
   } else {
     items.push({
@@ -307,6 +349,8 @@ function databaseMenu(
         <SchemaOpFlow target={target} db={db} schema="" action="create" onClose={close} />
       ),
     });
+    // With no schema chosen, the editor's template uses the default schema, public.
+    items.push(...newDefinitionItems(target, db, null, kinds));
     items.push({ label: "Rename…", render: flow("rename") });
   }
   items.push({ label: "Drop database…", danger: true, render: flow("drop") });
@@ -324,6 +368,10 @@ function DatabaseNode({
   db: DatabaseEntry;
   readOnly: boolean;
 }) {
+  const editable = db.browsable && !readOnly;
+  // PostgreSQL has procedures from 11, so the menus wait for the server's version.
+  const info = useServerInfo(target, editable && engine === "postgres");
+  const kinds = newDefinitionKinds(engine, info.data?.version);
   return (
     <TreeNode
       id={nodeId([target, "db", db.name])}
@@ -331,7 +379,7 @@ function DatabaseNode({
       href={db.browsable ? databaseHref(target, db.name) : undefined}
       expandable={db.browsable}
       hint={db.browsable ? undefined : "Can't open"}
-      menu={db.browsable && !readOnly ? databaseMenu(target, engine, db.name) : undefined}
+      menu={editable ? databaseMenu(target, engine, db.name, kinds) : undefined}
     >
       <TreeNode
         id={nodeId([target, "db", db.name, "query"])}
@@ -340,15 +388,25 @@ function DatabaseNode({
         expandable={false}
       />
       {engine === "postgres" ? (
-        <Schemas target={target} db={db.name} readOnly={readOnly} />
+        <Schemas target={target} db={db.name} kinds={kinds} readOnly={readOnly} />
       ) : (
-        <Objects target={target} db={db.name} schema={null} readOnly={readOnly} />
+        <Objects target={target} engine={engine} db={db.name} schema={null} readOnly={readOnly} />
       )}
     </TreeNode>
   );
 }
 
-function Schemas({ target, db, readOnly }: { target: string; db: string; readOnly: boolean }) {
+function Schemas({
+  target,
+  db,
+  kinds,
+  readOnly,
+}: {
+  target: string;
+  db: string;
+  kinds: readonly NewDefinitionKind[];
+  readOnly: boolean;
+}) {
   const query = useSchemas(target, db, true);
   return (
     <Level query={query} data={query.data}>
@@ -362,9 +420,15 @@ function Schemas({ target, db, readOnly }: { target: string; db: string; readOnl
               id={nodeId([target, "db", db, "schema", schema.name])}
               label={schema.name}
               expandable
-              menu={readOnly ? undefined : schemaMenu(target, db, schema.name)}
+              menu={readOnly ? undefined : schemaMenu(target, db, schema.name, kinds)}
             >
-              <Objects target={target} db={db} schema={schema.name} readOnly={readOnly} />
+              <Objects
+                target={target}
+                engine="postgres"
+                db={db}
+                schema={schema.name}
+                readOnly={readOnly}
+              />
             </TreeNode>
           ))
         )
@@ -373,7 +437,12 @@ function Schemas({ target, db, readOnly }: { target: string; db: string; readOnl
   );
 }
 
-function schemaMenu(target: string, db: string, schema: string) {
+function schemaMenu(
+  target: string,
+  db: string,
+  schema: string,
+  kinds: readonly NewDefinitionKind[],
+) {
   const flow = (action: SchemaAction) => (close: () => void) => (
     <SchemaOpFlow target={target} db={db} schema={schema} action={action} onClose={close} />
   );
@@ -386,6 +455,7 @@ function schemaMenu(target: string, db: string, schema: string) {
           <GoTo href={newTableHref(target, db, schema)} onDone={close} />
         ),
       },
+      ...newDefinitionItems(target, db, schema, kinds),
       { label: "Rename…", render: flow("rename") },
       { label: "Drop schema…", danger: true, render: flow("drop") },
     ],
@@ -413,13 +483,56 @@ function tableMenu(target: string, db: string, schema: string | null, table: str
   };
 }
 
+/** Edit and Drop… for a view or routine in the tree; null for tables, which have their own. */
+function definitionMenu(
+  engine: EngineId,
+  place: { target: string; db: string; schema: string | null },
+  group: ObjectGroupKey,
+  entry: ObjectEntry,
+): { subject: string; items: RowMenuItem[] } | undefined {
+  if (group === "tables") return undefined;
+  const kind =
+    group === "views"
+      ? entry.materialized
+        ? "materialized_view"
+        : "view"
+      : group === "procedures"
+        ? "procedure"
+        : "function";
+  const object: DefinitionObject = { ...place, kind, name: entry.name, args: entry.args };
+  const { target, db, schema } = place;
+  return {
+    subject: entry.label,
+    items: [
+      {
+        label: "Edit",
+        render: (close) => (
+          <GoTo
+            href={editDefinitionHref(target, db, schema, kind, entry.name, entry.args)}
+            onDone={close}
+          />
+        ),
+      },
+      {
+        label: "Drop…",
+        danger: true,
+        render: (close) => (
+          <DropDefinitionFlow object={object} engine={engine} version={null} onClose={close} />
+        ),
+      },
+    ],
+  };
+}
+
 function Objects({
   target,
+  engine,
   db,
   schema,
   readOnly,
 }: {
   target: string;
+  engine: EngineId;
   db: string;
   schema: string | null;
   readOnly: boolean;
@@ -448,9 +561,11 @@ function Objects({
                 href={entry.href}
                 expandable={false}
                 menu={
-                  kind.key === "tables" && !readOnly
-                    ? tableMenu(target, db, schema, entry.name)
-                    : undefined
+                  readOnly
+                    ? undefined
+                    : kind.key === "tables"
+                      ? tableMenu(target, db, schema, entry.name)
+                      : definitionMenu(engine, { target, db, schema }, kind.key, entry)
                 }
               />
             ))}

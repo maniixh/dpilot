@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./app": "./src/app.ts"
+    "./app": "./src/app.ts",
+    "./definition-check": "./src/schema/definition-check.ts"
   },
   "scripts": {
     "dev": "bun --watch src/main.ts --dev",

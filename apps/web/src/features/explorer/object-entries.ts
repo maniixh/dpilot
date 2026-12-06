@@ -15,6 +15,8 @@ export interface ObjectEntry {
   key: string;
   name: string;
   label: string;
+  /** PostgreSQL identity arguments of a routine; null otherwise. */
+  args: string | null;
   materialized: boolean;
   href: string;
 }
@@ -36,6 +38,7 @@ export function objectEntries(
       key: name,
       name,
       label: name,
+      args: null,
       materialized: false,
       href: tableHref(target, db, schema, name),
     }));
@@ -45,6 +48,7 @@ export function objectEntries(
       key: view.name,
       name: view.name,
       label: view.name,
+      args: null,
       materialized: view.materialized,
       href: viewHref(target, db, schema, view.name),
     }));
@@ -54,6 +58,7 @@ export function objectEntries(
     key: routineLabel(entry),
     name: entry.name,
     label: routineLabel(entry),
+    args: entry.args,
     materialized: false,
     href: routineHref(target, db, schema, { schema, kind, name: entry.name, args: entry.args }),
   }));

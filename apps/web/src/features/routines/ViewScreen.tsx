@@ -5,9 +5,16 @@ import { useIsReadOnlyTarget } from "../../api/connections.ts";
 import { useView } from "../../api/definitions.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { TableScreen } from "../data/TableScreen.tsx";
-import { databaseHref, parseViewTab, type ViewTab, viewHref } from "../explorer/paths.ts";
+import {
+  databaseHref,
+  editDefinitionHref,
+  parseViewTab,
+  type ViewTab,
+  viewHref,
+} from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import { DependenciesTab } from "./DependenciesTab.tsx";
+import { DropDefinitionFlow } from "./DropDefinitionFlow.tsx";
 import { RefreshDialog } from "./RefreshDialog.tsx";
 import { SCREEN_PANEL_ID, ScreenTabs, screenTabId } from "./ScreenTabs.tsx";
 import { TargetStatus } from "./TargetStatus.tsx";
@@ -37,6 +44,7 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
   const details = view.data;
   const readOnly = useIsReadOnlyTarget(target);
   const [refreshing, setRefreshing] = useState(false);
+  const [dropping, setDropping] = useState(false);
   // Dependencies only exist where the engine reports them (not MariaDB or MySQL before 8.0.13).
   const hasDependencies = details === undefined ? null : details.dependencies !== null;
   const { tabs, active: tab } = viewTabs(parseViewTab(useSearch()), hasDependencies);
@@ -45,6 +53,10 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
   const server =
     summary === undefined ? "" : ` · ${getEngine(summary.engine).label} on ${summary.label}`;
   const kind = details?.materialized === true ? "Materialized view" : "View";
+  const definitionKind = details?.materialized === true ? "materialized_view" : "view";
+  const materialized = details?.materialized === true && state.status === "found";
+  // Read-only connections can't change definitions, so Edit and Drop aren't offered there.
+  const editable = details !== undefined && summary !== undefined && !readOnly;
 
   return (
     <div className="flex flex-col gap-5">
@@ -61,22 +73,49 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
             </span>
           )}
         </p>
-        {details?.materialized === true && state.status === "found" && (
+        {(materialized || editable) && (
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setRefreshing(true)}
-              disabled={readOnly}
-              className={`${buttonClass.secondary} py-1.5`}
-            >
-              Refresh…
-            </button>
-            {readOnly && (
+            {materialized && (
+              <button
+                type="button"
+                onClick={() => setRefreshing(true)}
+                disabled={readOnly}
+                className={`${buttonClass.secondary} py-1.5`}
+              >
+                Refresh…
+              </button>
+            )}
+            {materialized && readOnly && (
               <span className="text-sm text-slate">
                 Refresh is off on a read-only connection.
               </span>
             )}
+            {editable && (
+              <>
+                <Link
+                  href={editDefinitionHref(target, db, schema, definitionKind, name, null)}
+                  className={`${buttonClass.secondary} py-1.5`}
+                >
+                  Edit
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setDropping(true)}
+                  className={`${buttonClass.secondary} py-1.5`}
+                >
+                  Drop…
+                </button>
+              </>
+            )}
           </div>
+        )}
+        {dropping && details !== undefined && summary !== undefined && (
+          <DropDefinitionFlow
+            object={{ target, db, schema, kind: definitionKind, name, args: null }}
+            engine={summary.engine}
+            version={details.version}
+            onClose={() => setDropping(false)}
+          />
         )}
         {refreshing && details !== undefined && !readOnly && (
           <RefreshDialog
