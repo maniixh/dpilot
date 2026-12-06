@@ -154,6 +154,11 @@ END`;
     }
   });
 
+  test("a PostgreSQL E-string followed by an operator and a plain string", () => {
+    const text = "CREATE VIEW public.v AS SELECT E'a' || 'b' AS x";
+    expect(check(text, "postgres", "view", { standardStrings: true }).body).toBe(text);
+  });
+
   test("MySQL ignores the standard-strings setting", () => {
     const text = "CREATE VIEW v AS SELECT 'a\\nb' AS x";
     expect(check(text, "mysql", "view", { standardStrings: false }).body).toBe(text);
@@ -344,6 +349,14 @@ describe("checkDefinition rejects", () => {
       () => check(plain, "postgres", "view", { standardStrings: false }),
       /standard_conforming_strings/,
     );
+  });
+
+  test("a PostgreSQL E-string continued on the next line", () => {
+    const message = /^Put an E-string on one line; continued E-strings aren't supported\.$/;
+    const split = "CREATE VIEW public.v AS SELECT E'a'\n'\\''; DROP TABLE t; -- ' AS x";
+    rejects(() => check(split, "postgres", "view", { standardStrings: true }), message);
+    const commented = "CREATE VIEW public.v AS SELECT E'a' -- c\n'\\''; DROP TABLE t; -- ' AS x";
+    rejects(() => check(commented, "postgres", "view", { standardStrings: true }), message);
   });
 
   test("a double-quoted token with a backslash, whatever the mode", () => {

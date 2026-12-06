@@ -436,6 +436,29 @@ function refuseEscapingBackslashes(text: string): void {
   }
 }
 
+/**
+ * PostgreSQL joins string constants separated only by whitespace with a newline (comments
+ * allowed), and a continued segment of an E'...' string keeps E's backslash escapes. The shared
+ * tokenizer reads the continued segment as a plain string, so it could end somewhere else for the
+ * server. A string that follows an E-string with only space and comments between, including a
+ * newline, is refused.
+ */
+function refuseContinuedEStrings(text: string): void {
+  let afterEString = false;
+  let newline = false;
+  for (const token of tokenize(text, "postgres")) {
+    if (token.kind === "space" || token.kind === "comment") {
+      if (token.text.includes("\n")) newline = true;
+      continue;
+    }
+    if (afterEString && newline && token.kind === "string" && token.text.startsWith("'")) {
+      throw invalid("Put an E-string on one line; continued E-strings aren't supported.");
+    }
+    afterEString = token.kind === "string" && /^[eE]'/.test(token.text);
+    newline = false;
+  }
+}
+
 /** Checks that `text` is one CREATE statement of the expected kind and place. */
 export function checkDefinition(
   text: string,
@@ -448,8 +471,9 @@ export function checkDefinition(
   if (dialect === "mysql") {
     refuseExecutableComments(text);
     refuseLiteralBackslashes(text, expect.backslashEscapes);
-  } else if (!expect.standardStrings) {
-    refuseEscapingBackslashes(text);
+  } else {
+    refuseContinuedEStrings(text);
+    if (!expect.standardStrings) refuseEscapingBackslashes(text);
   }
   const routine = expect.kind === "procedure" || expect.kind === "function";
   const { source, tokens } = singleStatement(text, dialect, routine);
