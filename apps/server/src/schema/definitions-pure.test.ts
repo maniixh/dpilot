@@ -104,6 +104,20 @@ END`;
     expect(check(labelled, "mysql", "procedure").name).toBe("p");
   });
 
+  test("a PostgreSQL BEGIN ATOMIC body with CASE", () => {
+    const text =
+      "CREATE FUNCTION public.f(a int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN a > 1 THEN 1 ELSE 2 END; SELECT 2; END";
+    expect(check(text, "postgres", "function").name).toBe("f");
+  });
+
+  test("a MySQL REPEAT loop and a CASE expression in a function", () => {
+    const loop =
+      "CREATE PROCEDURE p() BEGIN DECLARE i INT DEFAULT 0; REPEAT SET i = i + 1; UNTIL i > 2 END REPEAT; END";
+    expect(check(loop, "mysql", "procedure").name).toBe("p");
+    const fn = "CREATE FUNCTION f(a INT) RETURNS INT RETURN CASE WHEN a THEN 1 ELSE 2 END";
+    expect(check(fn, "mysql", "function").name).toBe("f");
+  });
+
   test("a MySQL function", () => {
     const text = "CREATE FUNCTION f(a INT) RETURNS INT DETERMINISTIC RETURN a + 1";
     expect(check(text, "mysql", "function")).toMatchObject({ kind: "function", name: "f" });
@@ -188,6 +202,39 @@ describe("checkDefinition rejects", () => {
       "CREATE FUNCTION public.f(while int) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; DROP TABLE t; SELECT 1 AS end",
     ];
     for (const text of postgres) rejects(() => check(text, "postgres", "function"), /one statement/);
+  });
+
+  test("a second statement hidden behind CASE expressions, handlers or nested ATOMIC", () => {
+    const mysql = [
+      "CREATE PROCEDURE p() SELECT CASE WHEN 1 THEN begin END; DROP TABLE t",
+      "CREATE PROCEDURE p() SELECT CASE WHEN 1 THEN 1 ELSE begin END FROM t; DROP TABLE t",
+      "CREATE PROCEDURE p() SELECT CASE WHEN a THEN IF(1,2,3) WHEN b THEN 4 END; DROP TABLE t",
+      "CREATE PROCEDURE p() BEGIN DECLARE CONTINUE HANDLER FOR NOT FOUND SELECT 1 AS begin; END; DROP TABLE t",
+      "CREATE PROCEDURE p() BEGIN DECLARE EXIT HANDLER FOR SQLEXCEPTION SET @a = begin; END; DROP TABLE t",
+    ];
+    for (const text of mysql) rejects(() => check(text, "mysql", "procedure"), /one statement/);
+    const postgres =
+      "CREATE FUNCTION public.f() RETURNS int LANGUAGE sql BEGIN ATOMIC WITH begin AS (SELECT 1) SELECT 1 FROM begin atomic; END; DROP TABLE t";
+    rejects(() => check(postgres, "postgres", "function"), /one statement/);
+  });
+
+  test("blocks that don't line up are refused", () => {
+    const text = [
+      "CREATE PROCEDURE p() BEGIN SELECT 1",
+      "CREATE PROCEDURE p() BEGIN SELECT 1; END END",
+      "CREATE PROCEDURE p() BEGIN IF 1 THEN SELECT 1; END LOOP; END",
+      "CREATE PROCEDURE p() IF 1 THEN SELECT 1; END",
+    ];
+    for (const sql of text) rejects(() => check(sql, "mysql", "procedure"), /line up/);
+    rejects(
+      () =>
+        check(
+          "CREATE FUNCTION public.f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1 AS case; END",
+          "postgres",
+          "function",
+        ),
+      /line up/,
+    );
   });
 
   test("empty text", () => {

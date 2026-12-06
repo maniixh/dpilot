@@ -43,8 +43,6 @@ const isWord = (token: Token | undefined, word: string) =>
 const isPunct = (token: Token | undefined, text: string) =>
   token?.kind === "punct" && token.text === text;
 
-const CLOSERS = new Set(["IF", "LOOP", "WHILE", "REPEAT", "CASE"]);
-
 /**
  * The tokens of the one statement in `text`, or an error. Routine bodies can hold semicolons
  * (MySQL `BEGIN â€¦ END`, PostgreSQL `BEGIN ATOMIC â€¦ END`), so routines count a semicolon only
@@ -79,9 +77,13 @@ function endAt(tokens: Token[], at: number): number {
 
 /**
  * PostgreSQL has one block outside a dollar-quoted body: the SQL-standard `BEGIN ATOMIC … END`
- * of a function or procedure. Only that opens a block (outside parentheses, where a parameter
- * could be named `begin`), plus `CASE`, which is reserved. Everything else counts at face value.
+ * of a function or procedure. It opens only at the top level and outside parentheses (where a
+ * parameter could be named `begin`); inside it only `CASE … END` pairs nest, because a
+ * SQL-language body has no other blocks. A name spelled `begin atomic` inside the body is
+ * therefore just a name. Anything left open at the end is refused.
  */
+const isAtomic = (tokens: Token[], at: number) => isWord(tokens[at + 1], "ATOMIC");
+
 function postgresStatementEnd(tokens: Token[]): number {
   let depth = 0;
   let parens = 0;
@@ -91,13 +93,13 @@ function postgresStatementEnd(tokens: Token[]): number {
     if (isPunct(token, "(")) parens += 1;
     else if (isPunct(token, ")")) parens = Math.max(0, parens - 1);
     else if (isPunct(token, ";") && depth === 0) return endAt(tokens, i);
-    else if (isWord(token, "BEGIN") && isWord(tokens[i + 1], "ATOMIC") && parens === 0) depth += 1;
-    else if (isWord(token, "CASE") && depth > 0) depth += 1;
-    else if (isWord(token, "END") && depth > 0) {
-      depth -= 1;
-      if (isWord(tokens[i + 1], "CASE")) i += 1;
-    }
+    else if (depth === 0 && parens === 0 && isWord(token, "BEGIN") && isAtomic(tokens, i)) {
+      depth = 1;
+      i += 1;
+    } else if (depth > 0 && isWord(token, "CASE")) depth += 1;
+    else if (depth > 0 && isWord(token, "END")) depth -= 1;
   }
+  if (depth !== 0) throw unbalanced();
   return tokens.length;
 }
 
@@ -150,74 +152,114 @@ function mysqlBodyStart(tokens: Token[]): number {
   }
 }
 
-const STATEMENT_LEADS = new Set(["THEN", "ELSE", "DO", "LOOP", "REPEAT", "BEGIN"]);
+type Construct = "begin" | "if" | "case-stmt" | "case-expr" | "loop" | "repeat" | "while";
+
+const LOOP_WORDS: Record<string, Construct> = {
+  IF: "if",
+  LOOP: "loop",
+  WHILE: "while",
+  REPEAT: "repeat",
+  CASE: "case-stmt",
+};
+
+function unbalanced(): SchemaError {
+  return invalid("The definition's BEGIN, IF, CASE or loop blocks don't line up with their END.");
+}
 
 /**
- * MySQL blocks. `begin` is not reserved, so it can be an alias or a parameter name; counting it
- * anywhere would let a `;` hide inside a block that never opens. A block keyword therefore opens
- * one only where a statement can start: the routine body's first token, or after `;`, a label's
- * `:`, THEN, ELSE, DO, LOOP, REPEAT, BEGIN, or the handler clause of a `DECLARE … HANDLER`.
- * `CASE` is reserved and also an expression, so it always opens. A stray `END` can only close
- * early, which makes a compound body refused, never accepted.
+ * The index after the condition list of `DECLARE [CONTINUE|EXIT|UNDO] HANDLER FOR cond[, cond…]`
+ * starting at a DECLARE token, or -1 when `at` is some other declaration. A condition is
+ * `SQLSTATE [VALUE] 'xxxxx'`, a number, SQLWARNING, SQLEXCEPTION, `NOT FOUND` or a name.
+ */
+function handlerEnd(tokens: Token[], at: number): number {
+  const kind = tokens[at + 1];
+  const known = isWord(kind, "CONTINUE") || isWord(kind, "EXIT") || isWord(kind, "UNDO");
+  if (!known || !isWord(tokens[at + 2], "HANDLER") || !isWord(tokens[at + 3], "FOR")) return -1;
+  let i = at + 4;
+  for (;;) {
+    const token = tokens[i];
+    if (isWord(token, "SQLSTATE")) i += isWord(tokens[i + 1], "VALUE") ? 3 : 2;
+    else if (isWord(token, "NOT") && isWord(tokens[i + 1], "FOUND")) i += 2;
+    else if (token?.kind === "word" || token?.kind === "ident" || token?.kind === "number") i += 1;
+    else throw unbalanced();
+    if (!isPunct(tokens[i], ",")) return i;
+    i += 1;
+  }
+}
+
+/**
+ * MySQL blocks, tracked as a stack of open constructs. Only a reserved word or a position can
+ * tell a block from a name (`begin` is not reserved), so a block opens only in statement
+ * position: the routine body's first token (a `label:` may precede it), after `;` inside a
+ * block, after BEGIN, LOOP, REPEAT, the DO of a WHILE, the THEN or ELSE of an IF or CASE
+ * statement (never of a CASE expression), and after the condition list of a DECLARE … HANDLER.
+ * A CASE anywhere else is an expression. Each END must match the construct on top of the stack;
+ * a mismatch, a stray END, or anything left open at the end is refused, so the scan fails
+ * closed. A `;` with nothing open ends the statement and may only be followed by more `;`.
  */
 function mysqlStatementEnd(tokens: Token[]): number {
   const bodyStart = mysqlBodyStart(tokens);
-  let depth = 0;
-  let declaring = false;
-  let handler = false;
+  const stack: Construct[] = [];
+  let pos = false;
+  let doPending = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     if (token === undefined) continue;
+    const top = stack[stack.length - 1];
+    if (i === bodyStart) pos = true;
     if (isPunct(token, ";")) {
-      if (depth === 0) return endAt(tokens, i);
-      declaring = false;
-      handler = false;
+      if (top === undefined) return endAt(tokens, i);
+      if (top === "case-expr") throw unbalanced();
+      pos = true;
       continue;
     }
-    if (token.kind !== "word") continue;
-    const word = token.text.toUpperCase();
-    const prev = tokens[i - 1];
-    const lead =
-      i === bodyStart ||
-      isPunct(prev, ";") ||
-      isPunct(prev, ":") ||
-      (prev?.kind === "word" && STATEMENT_LEADS.has(prev.text.toUpperCase())) ||
-      (handler && !isPunct(prev, ",") && !isWord(prev, "FOR"));
-    if (word === "END") {
-      depth = Math.max(0, depth - 1);
-      const next = tokens[i + 1];
-      if (next?.kind === "word" && CLOSERS.has(next.text.toUpperCase())) i += 1;
+    if (token.kind !== "word" && token.kind !== "ident") {
+      pos = false;
+      continue;
+    }
+    if (pos && isPunct(tokens[i + 1], ":") && !isPunct(tokens[i + 2], "=")) {
+      i += 1;
+      continue;
+    }
+    const word = token.kind === "word" ? token.text.toUpperCase() : "";
+    const wasPos = pos;
+    pos = false;
+    if (wasPos && word === "BEGIN") {
+      stack.push("begin");
+      pos = true;
+    } else if (wasPos && (word === "LOOP" || word === "REPEAT")) {
+      stack.push(LOOP_WORDS[word] ?? "loop");
+      pos = true;
+    } else if (wasPos && word === "WHILE") {
+      stack.push("while");
+      doPending = true;
+    } else if (wasPos && (word === "IF" || word === "CASE")) {
+      stack.push(LOOP_WORDS[word] ?? "if");
     } else if (word === "CASE") {
-      depth += 1;
-    } else if (word === "DECLARE" && depth > 0 && lead) {
-      declaring = true;
-    } else if (word === "HANDLER" && declaring) {
-      handler = true;
-    } else if (lead && word === "BEGIN") {
-      depth += 1;
-      handler = false;
-    } else if (lead && (word === "LOOP" || word === "WHILE")) {
-      depth += 1;
-      handler = false;
-    } else if (lead && word === "REPEAT" && !isPunct(tokens[i + 1], "(")) {
-      depth += 1;
-      handler = false;
-    } else if (lead && word === "IF" && opensIf(tokens, i)) {
-      depth += 1;
-      handler = false;
+      stack.push("case-expr");
+    } else if (word === "DO" && top === "while" && doPending) {
+      doPending = false;
+      pos = true;
+    } else if ((word === "THEN" || word === "ELSE") && (top === "if" || top === "case-stmt")) {
+      pos = true;
+    } else if (wasPos && word === "DECLARE") {
+      const end = handlerEnd(tokens, i);
+      if (end >= 0) {
+        i = end - 1;
+        pos = true;
+      }
+    } else if (word === "END") {
+      const next = tokens[i + 1];
+      const closes = next?.kind === "word" ? next.text.toUpperCase() : "";
+      const expected: Construct | undefined =
+        closes in LOOP_WORDS ? LOOP_WORDS[closes] : top === "case-expr" ? "case-expr" : "begin";
+      if (top === undefined || top !== expected) throw unbalanced();
+      stack.pop();
+      if (closes in LOOP_WORDS) i += 1;
     }
   }
+  if (stack.length > 0) throw unbalanced();
   return tokens.length;
-}
-
-/** `IF` opens a block when `THEN` follows before the statement ends; `IF(a, b, c)` does not. */
-function opensIf(tokens: Token[], at: number): boolean {
-  for (let i = at + 1; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (isPunct(token, ";")) return false;
-    if (isWord(token, "THEN")) return true;
-  }
-  return false;
 }
 
 interface Header {
