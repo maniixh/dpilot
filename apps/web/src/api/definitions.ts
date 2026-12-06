@@ -71,6 +71,20 @@ export const definitionRequests = {
         json: request,
       }),
     ),
+  overview: (target: string, db: string, schema: string | null) =>
+    unwrap(
+      api.c[":target"].db[":db"].overview.$get({
+        ...dbParam(target, db),
+        query: schema === null ? {} : { schema },
+      }),
+    ),
+  routinesSummary: (target: string, db: string, schema: string | null, bodies: boolean) =>
+    unwrap(
+      api.c[":target"].db[":db"]["routines-summary"].$get({
+        ...dbParam(target, db),
+        query: { ...(schema === null ? {} : { schema }), bodies: bodies ? "true" : "false" },
+      }),
+    ),
 };
 
 /** Under the database's data key, so M4's `refreshDatabase` reaches them after any change. */
@@ -89,6 +103,10 @@ export const definitionKeys = {
     ] as const,
   statement: (target: string, db: string, request: RoutineStatementRequest | null) =>
     [...definitionKeys.all(target, db), "statement", request] as const,
+  overview: (target: string, db: string, schema: string | null) =>
+    [...definitionKeys.all(target, db), "overview", schema] as const,
+  routinesSummary: (target: string, db: string, schema: string | null, bodies: boolean) =>
+    [...definitionKeys.all(target, db), "routines-summary", schema, bodies] as const,
 };
 
 /** Null schema or args in a key ("the default", "the only one") can name the dropped object. */
@@ -132,6 +150,28 @@ export function useRoutine(target: string, db: string, ref: RoutineRef) {
   return useQuery({
     queryKey: definitionKeys.routine(target, db, ref),
     queryFn: () => definitionRequests.routine(target, db, ref),
+    retry: retryUnlessClientError,
+  });
+}
+
+/** Every table, column and key of the database or schema, for the diagram and the print. */
+export function useOverview(target: string, db: string, schema: string | null) {
+  return useQuery({
+    queryKey: definitionKeys.overview(target, db, schema),
+    queryFn: () => definitionRequests.overview(target, db, schema),
+    retry: retryUnlessClientError,
+  });
+}
+
+export function useRoutinesSummary(
+  target: string,
+  db: string,
+  schema: string | null,
+  bodies: boolean,
+) {
+  return useQuery({
+    queryKey: definitionKeys.routinesSummary(target, db, schema, bodies),
+    queryFn: () => definitionRequests.routinesSummary(target, db, schema, bodies),
     retry: retryUnlessClientError,
   });
 }

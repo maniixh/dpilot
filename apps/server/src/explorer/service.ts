@@ -119,9 +119,7 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
     for (const listener of forgetListeners) listener(target);
   }
 
-  const invalidateListeners: ((target: TargetId, db: string) => void)[] = [];
-
-  const forgetDatabaseListeners:((target: TargetId, db: string) => Promise<void>)[] = [];
+  const forgetDatabaseListeners: ((target: TargetId, db: string) => Promise<void>)[] = [];
 
   async function forgetDatabase(target: TargetId, db: string): Promise<void> {
     await Promise.all(forgetDatabaseListeners.map((listener) => listener(target, db)));
@@ -261,6 +259,8 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
     }
   }
 
+  const invalidateListeners: ((target: TargetId, db: string) => void)[] = [];
+
   return {
     async targets() {
       const [serverList, saved] = await Promise.all([servers(), deps.connections.list()]);
@@ -283,7 +283,14 @@ export function createExplorer(deps: ExplorerDeps): Explorer {
 
     invalidate(target, db) {
       cache.get(target)?.data?.invalidate(db);
-      for (const listener of invalidateListeners) listener(target, db);
+      // Called from an apply's `finally`, so a failing listener must not replace its outcome.
+      for (const listener of invalidateListeners) {
+        try {
+          listener(target, db);
+        } catch (error) {
+          console.error("Could not drop a cache after a change", error);
+        }
+      }
     },
 
     onInvalidate(listener) {

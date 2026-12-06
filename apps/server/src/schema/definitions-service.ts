@@ -9,6 +9,8 @@ import {
   type RoutineRef,
   type RoutineRunRequest,
   type RoutineStatementRequest,
+  type RoutinesSummary,
+  type SchemaOverview,
   type SchemaPreview,
   splitStatements,
   type TableRef,
@@ -17,6 +19,7 @@ import {
   type ViewRefreshRequest,
 } from "@dpilot/shared";
 import type { AdapterContext } from "../engines/types.ts";
+import type { Explorer } from "../explorer/types.ts";
 import { refuseNonReads } from "../query/runner.ts";
 import type { QueryService } from "../query/types.ts";
 import { type CheckedDefinition, checkDefinition } from "./definition-check.ts";
@@ -42,6 +45,59 @@ export interface DefinitionsService {
     request: DefinitionOpRequest,
   ): Promise<SchemaPreview>;
   definitionApply(target: TargetId, db: string, request: DefinitionOpRequest): Promise<ApplyResult>;
+  /** Cached for 30 s per target, database and schema; a change to the database drops it. */
+  overview(target: TargetId, db: string, schema: string | null): Promise<SchemaOverview>;
+  routinesSummary(
+    target: TargetId,
+    db: string,
+    schema: string | null,
+    bodies: boolean,
+  ): Promise<RoutinesSummary>;
+}
+
+/** The explorer, as the definitions service uses it: its caches follow the explorer's. */
+export type DefinitionsHost = SchemaHost & Pick<Explorer, "onInvalidate" | "onForget">;
+
+export interface DefinitionsOptions {
+  now?: () => number;
+}
+
+const READ_CACHE_MS = 30_000;
+
+interface CacheEntry<T> {
+  target: TargetId;
+  db: string;
+  at: number;
+  value: Promise<T>;
+}
+
+/** Catalog reads kept for a while, keyed by target and database, so they can be dropped. */
+function readCache<T>(now: () => number) {
+  const entries = new Map<string, CacheEntry<T>>();
+  return {
+    get(target: TargetId, db: string, key: string, load: () => Promise<T>): Promise<T> {
+      const time = now();
+      for (const [id, entry] of entries) {
+        if (time - entry.at >= READ_CACHE_MS) entries.delete(id);
+      }
+      const id = JSON.stringify([target, db, key]);
+      const hit = entries.get(id);
+      if (hit) return hit.value;
+      const entry: CacheEntry<T> = { target, db, at: time, value: load() };
+      entries.set(id, entry);
+      // A failure isn't kept: the next request reads again.
+      entry.value.catch(() => {
+        if (entries.get(id) === entry) entries.delete(id);
+      });
+      return entry.value;
+    },
+    /** Drops the target's entries for `db`, or all of them when `db` is null. */
+    drop(target: TargetId, db: string | null): void {
+      for (const [id, entry] of entries) {
+        if (entry.target === target && (db === null || entry.db === db)) entries.delete(id);
+      }
+    },
+  };
 }
 
 const READ_ONLY_MESSAGE = "This connection is read-only, so its structure can't be changed.";
@@ -238,9 +294,22 @@ function previewOf(built: DefinitionStatements): SchemaPreview {
 }
 
 export function createDefinitionsService(
-  host: SchemaHost,
+  host: DefinitionsHost,
   query: QueryService,
+  options: DefinitionsOptions = {},
 ): DefinitionsService {
+  const now = options.now ?? Date.now;
+  const overviews = readCache<SchemaOverview>(now);
+  const summaries = readCache<RoutinesSummary>(now);
+  host.onInvalidate((target, db) => {
+    overviews.drop(target, db);
+    summaries.drop(target, db);
+  });
+  host.onForget((target) => {
+    overviews.drop(target, null);
+    summaries.drop(target, null);
+  });
+
   /** Runs a change on the target's schema adapter; a read-only target is refused first. */
   function change<T>(
     target: TargetId,
@@ -328,6 +397,20 @@ export function createDefinitionsService(
         } finally {
           host.invalidate(target, db);
         }
+      }),
+
+    overview: (target, db, schema) =>
+      host.schema(target, async (adapter, _ctx, engine) => {
+        const place = placeOf(engine, schema);
+        const key = JSON.stringify(place);
+        return overviews.get(target, db, key, () => adapter.overview(db, place));
+      }),
+
+    routinesSummary: (target, db, schema, bodies) =>
+      host.schema(target, async (adapter, _ctx, engine) => {
+        const place = placeOf(engine, schema);
+        const key = JSON.stringify([place, bodies]);
+        return summaries.get(target, db, key, () => adapter.routinesSummary(db, place, bodies));
       }),
   };
 }

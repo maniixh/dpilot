@@ -14,6 +14,10 @@ import { invalidRequest } from "./validation.ts";
 const name = z.string().min(1).max(128);
 const dbParam = z.object({ target: z.string(), db: name });
 const viewQuery = z.object({ schema: name.optional(), name }).strict();
+const overviewQuery = z.object({ schema: name.optional() }).strict();
+const summaryQuery = z
+  .object({ schema: name.optional(), bodies: z.enum(["true", "false"]).optional() })
+  .strict();
 const routineQuery = z
   .object({
     schema: name.optional(),
@@ -25,6 +29,28 @@ const routineQuery = z
 
 export function definitionRoutes(definitions: DefinitionsService) {
   return new Hono()
+    .get(
+      "/:target/db/:db/overview",
+      zValidator("param", dbParam, invalidRequest),
+      zValidator("query", overviewQuery, invalidRequest),
+      async (c) => {
+        const { target, db } = c.req.valid("param");
+        const { schema } = c.req.valid("query");
+        return c.json(await definitions.overview(target, db, schema ?? null));
+      },
+    )
+    .get(
+      "/:target/db/:db/routines-summary",
+      zValidator("param", dbParam, invalidRequest),
+      zValidator("query", summaryQuery, invalidRequest),
+      async (c) => {
+        const { target, db } = c.req.valid("param");
+        const { schema, bodies } = c.req.valid("query");
+        return c.json(
+          await definitions.routinesSummary(target, db, schema ?? null, bodies === "true"),
+        );
+      },
+    )
     .get(
       "/:target/db/:db/view",
       zValidator("param", dbParam, invalidRequest),

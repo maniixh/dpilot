@@ -16,8 +16,9 @@ const RUN = { runId: RUN_ID, outcomes: [], omitted: 0, stopped: null };
 function recording(failure: Error | null = null) {
   const calls: { method: string; target: string; db: string; arg: unknown }[] = [];
   const answer =
-    (method: string, value: unknown) => async (target: string, db: string, arg: unknown) => {
-      calls.push({ method, target, db, arg });
+    (method: string, value: unknown) =>
+    async (target: string, db: string, ...args: unknown[]) => {
+      calls.push({ method, target, db, arg: args.length === 1 ? args[0] : args });
       if (failure) throw failure;
       return value;
     };
@@ -29,6 +30,8 @@ function recording(failure: Error | null = null) {
     viewRefresh: answer("viewRefresh", RUN),
     definitionPreview: answer("definitionPreview", { statements: [] }),
     definitionApply: answer("definitionApply", { applied: [] }),
+    overview: answer("overview", { overview: true }),
+    routinesSummary: answer("routinesSummary", { views: [], routines: [] }),
   } as unknown as DefinitionsService;
   const { app } = buildTestApp({ definitions: service });
   const get = (path: string) =>
@@ -72,6 +75,22 @@ test("reads a view and a routine from the query string", async () => {
     { schema: null, kind: "function", name: "f", args: "" },
   ]);
   expect(calls.every((call) => call.target === "s.orders" && call.db === "app")).toBe(true);
+});
+
+test("reads the overview and routines summary from the query string", async () => {
+  const { calls, get } = recording();
+  expect(await (await get("/overview?schema=a%2Fb")).json()).toEqual({ overview: true });
+  expect((await get("/overview")).status).toBe(200);
+  expect((await get("/routines-summary?schema=public&bodies=true")).status).toBe(200);
+  expect((await get("/routines-summary")).status).toBe(200);
+  expect((await get("/overview?schema=s&extra=1")).status).toBe(400);
+  expect((await get("/routines-summary?bodies=yes")).status).toBe(400);
+  expect(calls.map((call) => [call.method, call.arg])).toEqual([
+    ["overview", "a/b"],
+    ["overview", null],
+    ["routinesSummary", ["public", true]],
+    ["routinesSummary", [null, false]],
+  ]);
 });
 
 test("refuses malformed queries and bodies with 400", async () => {

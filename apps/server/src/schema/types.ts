@@ -4,8 +4,10 @@ import type {
   RoutineDetails,
   RoutineKind,
   RoutineRef,
+  RoutinesSummary,
   SchemaErrorCode,
   SchemaOptions,
+  SchemaOverview,
   TableDesign,
   TableRef,
   ViewDetails,
@@ -74,6 +76,14 @@ export interface SchemaAdapter {
     atomic: boolean,
     guard: DefinitionGuard | null,
   ): Promise<ApplyResult>;
+  /**
+   * Every table and view of the database (MySQL, `schema` null) or schema (PostgreSQL) with its
+   * columns, keys and comments, in a fixed number of catalog queries. Past `M5_LIMITS` it
+   * throws `SchemaError("unsupported")` before reading any columns.
+   */
+  overview(db: string, schema: string | null): Promise<SchemaOverview>;
+  /** Views with their definitions and routines with their signatures; bodies only if asked. */
+  routinesSummary(db: string, schema: string | null, bodies: boolean): Promise<RoutinesSummary>;
   /** Closes the client bound to `db`, if any, leaving other databases' clients open. */
   closeDatabase(db: string): Promise<void>;
   close(): Promise<void>;

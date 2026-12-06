@@ -92,6 +92,12 @@ const adapter: SchemaAdapter = {
   },
   routineIdentities: async () => [],
   runDefinition: async (_db, statements) => ({ applied: statements }),
+  overview: async () => {
+    throw new Error("not used");
+  },
+  routinesSummary: async () => {
+    throw new Error("not used");
+  },
   closeDatabase: async () => {},
   close: async () => {},
 };

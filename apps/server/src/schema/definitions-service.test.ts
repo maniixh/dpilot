@@ -5,6 +5,7 @@ import type {
   RoutineDetails,
   RoutineRef,
   RoutineRunRequest,
+  SchemaOverview,
   ViewDetails,
 } from "@dpilot/shared";
 import type { ConnectionConfig } from "../connections/types.ts";
@@ -14,9 +15,8 @@ import type { QueryService } from "../query/types.ts";
 import { openStore } from "../store/database.ts";
 import { createHistoryStore } from "../store/history.ts";
 import { FakeSession } from "../testing/fake-session.ts";
-import { createDefinitionsService } from "./definitions-service.ts";
+import { createDefinitionsService, type DefinitionsHost } from "./definitions-service.ts";
 import type { LiteralMode } from "./literals.ts";
-import type { SchemaHost } from "./service.ts";
 import { type DefinitionGuard, type SchemaAdapter, SchemaError } from "./types.ts";
 
 const RUN_ID = "00000000-0000-4000-8000-000000000001";
@@ -72,6 +72,16 @@ let applyError: SchemaError | null;
 let invalidated: string[];
 let requests: QueryRequest[];
 let session: FakeSession;
+let clock: number;
+let overviewReads: string[];
+let summaryReads: string[];
+let invalidateListeners: ((target: string, db: string) => void)[];
+let forgetListeners: ((target: string) => void)[];
+
+function overviewOf(db: string, schema: string | null): SchemaOverview {
+  const version = `v${overviewReads.length}`;
+  return { db, schema, serverVersion: "17", tables: [], foreignKeys: [], version };
+}
 
 const adapter: SchemaAdapter = {
   design: async () => {
@@ -118,6 +128,14 @@ const adapter: SchemaAdapter = {
     if (applyError) throw applyError;
     return { applied: statements };
   },
+  overview: async (db, schema) => {
+    overviewReads.push(`${db}/${schema}`);
+    return overviewOf(db, schema);
+  },
+  routinesSummary: async (db, schema, bodies) => {
+    summaryReads.push(`${db}/${schema}/${bodies}`);
+    return { views: [], routines: [] };
+  },
   closeDatabase: async () => {},
   close: async () => {},
 };
@@ -133,10 +151,17 @@ const configOf = (): ConnectionConfig => ({
   readOnly,
 });
 
-const host: SchemaHost = {
+const host: DefinitionsHost = {
   schema: (_target, use) => use(adapter, { managed: false, readOnly }, engine),
   invalidate: (target, db) => {
     invalidated.push(`${target}/${db}`);
+    for (const listener of invalidateListeners) listener(target, db);
+  },
+  onInvalidate: (listener) => {
+    invalidateListeners.push(listener);
+  },
+  onForget: (listener) => {
+    forgetListeners.push(listener);
   },
   forgetDatabase: async () => {},
   resolve: async () => ({ config: configOf(), ctx: { managed: false, readOnly } }),
@@ -175,7 +200,12 @@ beforeEach(() => {
   invalidated = [];
   requests = [];
   session = new FakeSession();
-  service = createDefinitionsService(host, recordingQuery());
+  clock = 1_000;
+  overviewReads = [];
+  summaryReads = [];
+  invalidateListeners = [];
+  forgetListeners = [];
+  service = createDefinitionsService(host, recordingQuery(), { now: () => clock });
 });
 
 const pgPrice = () =>
@@ -405,17 +435,18 @@ describe("read-only connections", () => {
   });
 });
 
+const replaceView = (version: string) => ({
+  op: "replace" as const,
+  kind: "view" as const,
+  schema: "public",
+  name: "v",
+  args: null,
+  text: "CREATE VIEW public.v AS SELECT 2",
+  version,
+  confirmed: false,
+});
+
 describe("definition preview and apply", () => {
-  const replaceView = (version: string) => ({
-    op: "replace" as const,
-    kind: "view" as const,
-    schema: "public",
-    name: "v",
-    args: null,
-    text: "CREATE VIEW public.v AS SELECT 2",
-    version,
-    confirmed: false,
-  });
 
   test("preview and apply build the same statements", async () => {
     view = viewOf(false);
@@ -587,5 +618,79 @@ describe("definition preview and apply", () => {
       applyError,
     );
     expect(invalidated).toEqual(["c.1/app", "c.1/app"]);
+  });
+});
+
+describe("overview cache", () => {
+  test("keeps the overview for 30 s per target, database and schema", async () => {
+    const first = await service.overview("c.1", "app", null);
+    expect(first.schema).toBe("public");
+    expect(await service.overview("c.1", "app", "public")).toEqual(first);
+    await service.overview("c.1", "app", "sales");
+    await service.overview("c.1", "other", null);
+    await service.overview("c.2", "app", null);
+    expect(overviewReads).toEqual(["app/public", "app/sales", "other/public", "app/public"]);
+    clock += 29_999;
+    await service.overview("c.1", "app", null);
+    expect(overviewReads).toHaveLength(4);
+    clock += 1;
+    const later = await service.overview("c.1", "app", null);
+    expect(overviewReads).toHaveLength(5);
+    expect(later.version).not.toBe(first.version);
+  });
+
+  test("an apply drops the database's overview and summary", async () => {
+    await service.overview("c.1", "app", null);
+    await service.overview("c.1", "app", "sales");
+    await service.overview("c.1", "other", null);
+    await service.routinesSummary("c.1", "app", null, false);
+    await service.routinesSummary("c.1", "app", null, true);
+    await service.routinesSummary("c.1", "app", null, false);
+    expect(summaryReads).toEqual(["app/public/false", "app/public/true"]);
+    view = viewOf(false);
+    await service.definitionApply("c.1", "app", replaceView("v1"));
+    await service.overview("c.1", "app", null);
+    await service.overview("c.1", "app", "sales");
+    await service.overview("c.1", "other", null);
+    await service.routinesSummary("c.1", "app", null, false);
+    expect(overviewReads).toEqual([
+      "app/public",
+      "app/sales",
+      "other/public",
+      "app/public",
+      "app/sales",
+    ]);
+    expect(summaryReads).toHaveLength(3);
+  });
+
+  test("forgetting a target drops its overviews", async () => {
+    await service.overview("c.1", "app", null);
+    for (const listener of forgetListeners) listener("c.1");
+    await service.overview("c.1", "app", null);
+    expect(overviewReads).toHaveLength(2);
+  });
+
+  test("a failed read isn't cached", async () => {
+    const original = adapter.overview;
+    adapter.overview = async () => {
+      throw new SchemaError("unsupported", "Too big.");
+    };
+    try {
+      await expect(service.overview("c.1", "app", null)).rejects.toMatchObject({
+        code: "unsupported",
+      });
+    } finally {
+      adapter.overview = original;
+    }
+    await service.overview("c.1", "app", null);
+    expect(overviewReads).toEqual(["app/public"]);
+  });
+
+  test("a MySQL overview has no schema", async () => {
+    useMysql();
+    expect((await service.overview("c.1", "app", null)).schema).toBeNull();
+    await expect(service.overview("c.1", "app", "x")).rejects.toMatchObject({
+      code: "invalid_request",
+    });
   });
 });

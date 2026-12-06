@@ -224,7 +224,11 @@ export async function readPostgresRoutine(
  * `pg_get_viewdef` gives only the query, so the statement around it is built here: the
  * relation's options as `WITH (…)`, and a view's `check_option` as `WITH … CHECK OPTION`.
  */
-function viewDefinition(schema: string, name: string, row: z.output<typeof viewRow>): string {
+export function viewDefinition(
+  schema: string,
+  name: string,
+  row: Pick<z.output<typeof viewRow>, "kind" | "options" | "definition">,
+): string {
   const materialized = row.kind === "m";
   const options = row.options ?? [];
   const check = options.find((option) => option.startsWith("check_option="))?.slice(13);

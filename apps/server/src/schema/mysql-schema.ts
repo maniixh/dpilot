@@ -27,35 +27,39 @@ import {
 } from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
+import { readMysqlOverview, readMysqlRoutinesSummary } from "./mysql-overview.ts";
 import { readMysqlRoutine, readMysqlView } from "./mysql-routines.ts";
 import { parseType, TYPE_NAMES } from "./type-grammar.ts";
 import { type SchemaAdapter, SchemaError } from "./types.ts";
 import { designVersion, triggerVersion } from "./version.ts";
 
-type MysqlEngine = Extract<EngineId, "mysql" | "mariadb">;
+export type MysqlEngine = Extract<EngineId, "mysql" | "mariadb">;
 
 const TABLE_SQL =
   "SELECT TABLE_TYPE AS type, ENGINE AS engine, TABLE_COLLATION AS collation, " +
   "AUTO_INCREMENT AS autoIncrement, TABLE_COMMENT AS comment " +
   "FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+/** Shared with the overview, which reads every table of a database at once. */
+export const COLUMNS_SELECT =
+  "SELECT TABLE_NAME AS relation, COLUMN_NAME AS name, COLUMN_TYPE AS type, " +
+  "DATA_TYPE AS dataType, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS defaultValue, " +
+  "EXTRA AS extra, COLUMN_COMMENT AS comment, COLLATION_NAME AS collation, " +
+  "GENERATION_EXPRESSION AS generation FROM information_schema.COLUMNS ";
 const COLUMNS_SQL =
-  "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, DATA_TYPE AS dataType, " +
-  "IS_NULLABLE AS nullable, COLUMN_DEFAULT AS defaultValue, EXTRA AS extra, " +
-  "COLUMN_COMMENT AS comment, COLLATION_NAME AS collation, " +
-  "GENERATION_EXPRESSION AS generation " +
-  "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? " +
-  "ORDER BY ORDINAL_POSITION";
+  `${COLUMNS_SELECT}WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`;
 const INDEX_COLUMNS =
-  "INDEX_NAME AS indexName, NON_UNIQUE AS nonUnique, SEQ_IN_INDEX AS seq, " +
-  "COLUMN_NAME AS `column`, COLLATION AS collation, SUB_PART AS subPart, " +
+  "TABLE_NAME AS relation, INDEX_NAME AS indexName, NON_UNIQUE AS nonUnique, " +
+  "SEQ_IN_INDEX AS seq, COLUMN_NAME AS `column`, COLLATION AS collation, SUB_PART AS subPart, " +
   "INDEX_TYPE AS indexType, INDEX_COMMENT AS comment";
 // Functional key parts and invisible indexes exist from MySQL 8.0.13.
-const INDEXES_SQL = (functional: boolean) =>
+export const INDEXES_SELECT = (functional: boolean) =>
   `SELECT ${INDEX_COLUMNS}, ${
     functional
       ? "EXPRESSION AS expression, IS_VISIBLE AS visible"
       : "NULL AS expression, NULL AS visible"
-  } FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ` +
+  } FROM information_schema.STATISTICS `;
+const INDEXES_SQL = (functional: boolean) =>
+  `${INDEXES_SELECT(functional)}WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ` +
   "ORDER BY INDEX_NAME, SEQ_IN_INDEX";
 const CHECKS_SQL = (engine: MysqlEngine) =>
   engine === "mariadb"
@@ -67,7 +71,7 @@ const CHECKS_SQL = (engine: MysqlEngine) =>
       "JOIN information_schema.TABLE_CONSTRAINTS t ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA " +
       "AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME AND t.CONSTRAINT_TYPE = 'CHECK' " +
       "WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? ORDER BY c.CONSTRAINT_NAME";
-const FOREIGN_KEY_SELECT =
+export const FOREIGN_KEY_SELECT =
   "SELECT k.CONSTRAINT_NAME AS name, k.TABLE_SCHEMA AS fromSchema, k.TABLE_NAME AS fromTable, " +
   "k.ORDINAL_POSITION AS ord, k.COLUMN_NAME AS `column`, " +
   "k.REFERENCED_TABLE_SCHEMA AS refSchema, k.REFERENCED_TABLE_NAME AS refTable, " +
@@ -98,7 +102,7 @@ const tableRow = z.object({
   autoIncrement: textish.nullable(),
   comment: textish,
 });
-const columnRow = z.object({
+export const columnRow = z.object({
   name: textish,
   type: textish,
   dataType: textish,
@@ -109,7 +113,7 @@ const columnRow = z.object({
   collation: textish.nullable(),
   generation: textish.nullable(),
 });
-const indexRow = z.object({
+export const indexRow = z.object({
   indexName: textish,
   nonUnique: numberish,
   seq: numberish,
@@ -122,7 +126,7 @@ const indexRow = z.object({
   visible: textish.nullable(),
 });
 const checkRow = z.object({ name: textish, expression: textish, level: textish.nullable() });
-const foreignKeyRow = z.object({
+export const foreignKeyRow = z.object({
   name: textish,
   fromSchema: textish,
   fromTable: textish,
@@ -164,7 +168,7 @@ function version(text: string): [number, number, number] | null {
  * Functional key parts and invisible indexes arrived in MySQL 8.0.13, as did
  * VIEW_TABLE_USAGE and VIEW_ROUTINE_USAGE.
  */
-function isMysql8013(engine: MysqlEngine, serverVersion: string): boolean {
+export function isMysql8013(engine: MysqlEngine, serverVersion: string): boolean {
   const parts = version(serverVersion);
   if (engine !== "mysql" || !parts) return false;
   const [major, minor, patch] = parts;
@@ -581,6 +585,13 @@ export function createMysqlSchemaAdapter(
         const usageTables = isMysql8013(engine, await versionOf(sql));
         return readMysqlView(sql, db, ref.table, usageTables);
       }),
+    overview: (db, schema) =>
+      guardedSchema(config, ctx, async () => {
+        if (schema !== null) throw new SchemaError("invalid_request", "MySQL has no schemas.");
+        return readMysqlOverview(clients.get(db), db, engine);
+      }),
+    routinesSummary: (db, _schema, bodies) =>
+      guardedSchema(config, ctx, () => readMysqlRoutinesSummary(clients.get(db), db, bodies)),
     routineIdentities: async () => [],
     runDefinition: (db, statements, atomic) =>
       runDefinitionStatements(config, ctx, clients.get(db), statements, atomic),

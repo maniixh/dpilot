@@ -26,6 +26,7 @@ import {
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { createTableScript } from "./postgres-ddl.ts";
+import { readPostgresOverview, readPostgresRoutinesSummary } from "./postgres-overview.ts";
 import {
   definitionChecks,
   postgresRoutineIdentities,
@@ -42,7 +43,9 @@ const DEFAULT_SCHEMA = "public";
 const RELATION_SQL = `SELECT c.relkind::text AS kind, obj_description(c.oid, 'pg_class') AS comment
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'v', 'm', 'f')`;
-const COLUMNS_SQL = `SELECT a.attname::text AS name, format_type(a.atttypid, a.atttypmod) AS type,
+/** Shared with the overview, which reads every relation of a schema at once. */
+export const COLUMNS_SELECT = `SELECT c.relname::text AS relation, a.attname::text AS name,
+  format_type(a.atttypid, a.atttypmod) AS type,
   NOT a.attnotnull AS nullable, pg_get_expr(d.adbin, d.adrelid) AS "defaultSql",
   a.attgenerated::text AS generated, a.attidentity::text AS identity,
   col_description(a.attrelid, a.attnum) AS comment,
@@ -57,7 +60,8 @@ const COLUMNS_SQL = `SELECT a.attname::text AS name, format_type(a.atttypid, a.a
   LEFT JOIN pg_type bt ON bt.oid = t.typbasetype AND t.typtype = 'd'
   LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
   LEFT JOIN pg_collation co ON co.oid = a.attcollation
-  LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+  LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace`;
+const COLUMNS_SQL = `${COLUMNS_SELECT}
   WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
   ORDER BY a.attnum`;
 const CONSTRAINTS_SQL = `SELECT con.conname::text AS name, con.contype::text AS type,
@@ -70,7 +74,7 @@ const CONSTRAINTS_SQL = `SELECT con.conname::text AS name, con.contype::text AS 
   LEFT JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
   WHERE n.nspname = $1 AND c.relname = $2 AND con.contype IN ('p', 'c')
   ORDER BY con.conname, k.ord`;
-const FOREIGN_KEY_SELECT = `SELECT con.conname::text AS name, fn.nspname::text AS "fromSchema",
+export const FOREIGN_KEY_SELECT = `SELECT con.conname::text AS name, fn.nspname::text AS "fromSchema",
   fc.relname::text AS "fromTable", rn.nspname::text AS "refSchema", rc.relname::text AS "refTable",
   fa.attname::text AS "column", ra.attname::text AS "refColumn", k.ord::int AS ord,
   con.confupdtype::text AS "onUpdate", con.confdeltype::text AS "onDelete",
@@ -89,7 +93,8 @@ const OUTGOING_SQL = `${FOREIGN_KEY_SELECT} AND fn.nspname = $1 AND fc.relname =
   ORDER BY con.conname, k.ord`;
 const INCOMING_SQL = `${FOREIGN_KEY_SELECT} AND rn.nspname = $1 AND rc.relname = $2
   ORDER BY fn.nspname, fc.relname, con.conname, k.ord`;
-const INDEXES_SQL = `SELECT ic.relname::text AS name, i.indisunique AS "unique", am.amname::text AS method,
+export const INDEXES_SELECT = `SELECT c.relname::text AS relation, ic.relname::text AS name,
+  i.indisunique AS "unique", am.amname::text AS method,
   pg_get_expr(i.indpred, i.indrelid) AS predicate, i.indnkeyatts::int AS "keyCount",
   i.indnatts::int AS "totalCount", k.ord::int AS ord, a.attname::text AS "column",
   pg_get_indexdef(i.indexrelid, k.ord::int, true) AS definition,
@@ -108,7 +113,8 @@ const INDEXES_SQL = `SELECT ic.relname::text AS name, i.indisunique AS "unique",
   CROSS JOIN LATERAL generate_series(1, i.indnkeyatts::int) AS k(ord)
   LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[k.ord - 1]
   LEFT JOIN pg_opclass oc ON oc.oid = i.indclass[k.ord - 1]
-  LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.contype IN ('u', 'x')
+  LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.contype IN ('u', 'x')`;
+const INDEXES_SQL = `${INDEXES_SELECT}
   WHERE n.nspname = $1 AND c.relname = $2 AND NOT i.indisprimary
   ORDER BY ic.relname, k.ord`;
 const USER_TYPES_SQL = `SELECT t.typname::text AS name
@@ -147,7 +153,7 @@ const TS_CONFIGS_SQL =
   "SELECT cfgname::text AS name FROM pg_ts_config WHERE pg_ts_config_is_visible(oid) ORDER BY 1";
 
 const relationRow = z.object({ kind: textish, comment: textish.nullable() });
-const columnRow = z.object({
+export const columnRow = z.object({
   name: textish,
   type: textish,
   nullable: z.boolean(),
@@ -168,7 +174,7 @@ const constraintRow = z.object({
   column: textish.nullable(),
   checkOddities: z.boolean(),
 });
-const foreignKeyRow = z.object({
+export const foreignKeyRow = z.object({
   name: textish,
   fromSchema: textish,
   fromTable: textish,
@@ -181,7 +187,7 @@ const foreignKeyRow = z.object({
   onDelete: textish,
   fkOddities: z.boolean(),
 });
-const indexRow = z.object({
+export const indexRow = z.object({
   name: textish,
   unique: z.boolean(),
   method: textish,
@@ -672,6 +678,14 @@ export function createPostgresSchemaAdapter(
         statements,
         true,
         definitionChecks(guard),
+      ),
+    overview: (db, schema) =>
+      guardedSchema(config, ctx, () =>
+        readPostgresOverview(clients.get(db), db, schema ?? DEFAULT_SCHEMA),
+      ),
+    routinesSummary: (db, schema, bodies) =>
+      guardedSchema(config, ctx, () =>
+        readPostgresRoutinesSummary(clients.get(db), schema ?? DEFAULT_SCHEMA, bodies),
       ),
     userTypes: (db, schema) => guardedSchema(config, ctx, () => userTypes(db, schema)),
     managedFunctionNames: (db, ref) =>

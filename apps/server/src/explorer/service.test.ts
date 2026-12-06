@@ -271,6 +271,22 @@ test("invalidate notifies its listeners with the target and database", async () 
   expect(seen).toEqual(["s.orders/app", "s.never-opened/shop"]);
 });
 
+test("a throwing invalidate listener doesn't stop the others or reach the caller", async () => {
+  const seen: string[] = [];
+  explorer.onInvalidate(() => {
+    throw new Error("cache broke");
+  });
+  explorer.onInvalidate((target, db) => seen.push(`${target}/${db}`));
+  const original = console.error;
+  console.error = () => {};
+  try {
+    expect(() => explorer.invalidate("s.orders", "app")).not.toThrow();
+  } finally {
+    console.error = original;
+  }
+  expect(seen).toEqual(["s.orders/app"]);
+});
+
 test("test reports a failure as a result", async () => {
   sql.respond(/VERSION/, driverError({ errno: 1045 }));
   expect(await explorer.test(input)).toEqual({

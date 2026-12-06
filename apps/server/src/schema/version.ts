@@ -1,4 +1,4 @@
-import type { TableDesign, TriggerDesign } from "@dpilot/shared";
+import type { SchemaOverview, TableDesign, TriggerDesign } from "@dpilot/shared";
 
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -36,4 +36,9 @@ export function definitionVersion(parts: {
   signature: string;
 }): Promise<string> {
   return sha256Hex(canonicalJson(parts));
+}
+
+/** An overview's version: everything it reports, so any catalog change shows on refetch. */
+export function overviewVersion(overview: Omit<SchemaOverview, "version">): Promise<string> {
+  return sha256Hex(canonicalJson(overview));
 }
