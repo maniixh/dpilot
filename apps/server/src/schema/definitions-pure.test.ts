@@ -10,7 +10,7 @@ function check(
   text: string,
   dialect: Dialect,
   kind: DefinitionKind,
-  options: { schema?: string | null; same?: Same } = {},
+  options: { schema?: string | null; same?: Same; backslashEscapes?: boolean } = {},
 ) {
   const fallback = dialect === "mysql" ? null : "public";
   const schema = options.schema === undefined ? fallback : options.schema;
@@ -19,6 +19,7 @@ function check(
     db: "shop",
     schema,
     same: options.same ?? null,
+    backslashEscapes: options.backslashEscapes ?? true,
   });
 }
 
@@ -116,6 +117,17 @@ END`;
     expect(check(loop, "mysql", "procedure").name).toBe("p");
     const fn = "CREATE FUNCTION f(a INT) RETURNS INT RETURN CASE WHEN a THEN 1 ELSE 2 END";
     expect(check(fn, "mysql", "function").name).toBe("f");
+  });
+
+  test("a MySQL string with a backslash escape when the server reads escapes", () => {
+    const text = "CREATE VIEW v AS SELECT 'a\\nb' AS x";
+    expect(check(text, "mysql", "view", { backslashEscapes: true }).body).toBe(text);
+  });
+
+  test("PostgreSQL ignores the backslash setting", () => {
+    const text = 'CREATE VIEW public.v AS SELECT \'a\\b\' AS x, 1 AS "c\\d"';
+    const checked = check(text, "postgres", "view", { backslashEscapes: false });
+    expect(checked.body).toBe(text);
   });
 
   test("executable-comment markers inside strings and plain comments are fine", () => {
@@ -253,6 +265,54 @@ describe("checkDefinition rejects", () => {
     const view = "CREATE VIEW v AS SELECT 1 /*!99999 ' */; DROP TABLE t; /*!99999 ' */";
     rejects(() => check(view, "mysql", "view"), /executable/);
     rejects(() => check("CREATE VIEW v AS SELECT 1 /*! + 1 */", "mysql", "view"), /executable/);
+  });
+
+  test("the executable-comment message reads exactly", () => {
+    try {
+      check("CREATE PROCEDURE p() /*! SELECT 1 */", "mysql", "procedure");
+    } catch (error) {
+      expect((error as SchemaError).message).toBe(
+        "Remove executable comments (/*! … */) from the definition.",
+      );
+      return;
+    }
+    throw new Error("expected checkDefinition to throw");
+  });
+
+  test("a backslash smuggle under NO_BACKSLASH_ESCAPES", () => {
+    const off = { backslashEscapes: false };
+    const smuggle = "CREATE PROCEDURE p() SELECT '\\'; DROP TABLE t; -- '";
+    rejects(
+      () => check(smuggle, "mysql", "procedure", off),
+      /^This server treats backslashes in strings literally \(NO_BACKSLASH_ESCAPES\); remove backslashes from quoted text\.$/,
+    );
+    const view = "CREATE VIEW v AS SELECT '\\'; DROP TABLE t; -- '";
+    rejects(() => check(view, "mysql", "view", off), /NO_BACKSLASH_ESCAPES/);
+    rejects(
+      () => check("CREATE VIEW v AS SELECT 'a\\nb' AS x", "mysql", "view", off),
+      /NO_BACKSLASH_ESCAPES/,
+    );
+  });
+
+  test("the smuggle text with backslash escapes on never yields a second statement", () => {
+    // With escapes on, the server reads '\'; DROP TABLE t; -- ' as one string, as the checker
+    // does, so the text is one statement and its body keeps the whole string.
+    const smuggle = "CREATE PROCEDURE p() SELECT '\\'; DROP TABLE t; -- '";
+    const checked = check(smuggle, "mysql", "procedure", { backslashEscapes: true });
+    expect(checked.body).toBe(smuggle);
+    const two = "CREATE PROCEDURE p() SELECT '\\''; DROP TABLE t; -- '";
+    rejects(() => check(two, "mysql", "procedure", { backslashEscapes: true }), /one statement/);
+  });
+
+  test("a double-quoted token with a backslash, whatever the mode", () => {
+    for (const backslashEscapes of [true, false]) {
+      const smuggle = 'CREATE PROCEDURE p() SELECT "\\"; DROP TABLE t; -- "';
+      rejects(() => check(smuggle, "mysql", "procedure", { backslashEscapes }), /double-quoted/);
+      rejects(
+        () => check('CREATE VIEW v AS SELECT "a\\nb" AS x', "mysql", "view", { backslashEscapes }),
+        /double-quoted/,
+      );
+    }
   });
 
   test("empty text", () => {

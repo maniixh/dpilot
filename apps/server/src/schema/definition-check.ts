@@ -24,6 +24,11 @@ export interface DefinitionExpectation {
   schema: string | null;
   /** Set when editing: the text must name this object. */
   same: { name: string } | null;
+  /**
+   * MySQL only: whether the server reads a backslash in a quoted string as an escape (false under
+   * NO_BACKSLASH_ESCAPES). Ignored on PostgreSQL.
+   */
+  backslashEscapes: boolean;
 }
 
 const KIND_LABELS: Record<DefinitionKind, string> = {
@@ -76,9 +81,9 @@ function endAt(tokens: Token[], at: number): number {
 }
 
 /**
- * PostgreSQL has one block outside a dollar-quoted body: the SQL-standard `BEGIN ATOMIC … END`
+ * PostgreSQL has one block outside a dollar-quoted body: the SQL-standard `BEGIN ATOMIC â€¦ END`
  * of a function or procedure. It opens only at the top level and outside parentheses (where a
- * parameter could be named `begin`); inside it only `CASE … END` pairs nest, because a
+ * parameter could be named `begin`); inside it only `CASE â€¦ END` pairs nest, because a
  * SQL-language body has no other blocks. A name spelled `begin atomic` inside the body is
  * therefore just a name. Anything left open at the end is refused.
  */
@@ -167,7 +172,7 @@ function unbalanced(): SchemaError {
 }
 
 /**
- * The index after the condition list of `DECLARE [CONTINUE|EXIT|UNDO] HANDLER FOR cond[, cond…]`
+ * The index after the condition list of `DECLARE [CONTINUE|EXIT|UNDO] HANDLER FOR cond[, condâ€¦]`
  * starting at a DECLARE token, or -1 when `at` is some other declaration. A condition is
  * `SQLSTATE [VALUE] 'xxxxx'`, a number, SQLWARNING, SQLEXCEPTION, `NOT FOUND` or a name.
  */
@@ -192,7 +197,7 @@ function handlerEnd(tokens: Token[], at: number): number {
  * tell a block from a name (`begin` is not reserved), so a block opens only in statement
  * position: the routine body's first token (a `label:` may precede it), after `;` inside a
  * block, after BEGIN, LOOP, REPEAT, the DO of a WHILE, the THEN or ELSE of an IF or CASE
- * statement (never of a CASE expression), and after the condition list of a DECLARE … HANDLER.
+ * statement (never of a CASE expression), and after the condition list of a DECLARE â€¦ HANDLER.
  * A CASE anywhere else is an expression. Each END must match the construct on top of the stack;
  * a mismatch, a stray END, or anything left open at the end is refused, so the scan fails
  * closed. A `;` with nothing open ends the statement and may only be followed by more `;`.
@@ -383,7 +388,29 @@ const sameName = (dialect: Dialect, a: string, b: string) =>
 function refuseExecutableComments(text: string): void {
   for (const token of tokenize(text, "mysql")) {
     if (token.kind === "space" && token.text.startsWith("/*")) {
-      throw invalid("Remove executable comments (/*! … */) from the definition.");
+      throw invalid("Remove executable comments (/*! â€¦ */) from the definition.");
+    }
+  }
+}
+
+/**
+ * The shared tokenizer always reads a MySQL backslash as an escape inside '...' and "...", but the
+ * server reads it literally under NO_BACKSLASH_ESCAPES, and in a "..." name under ANSI_QUOTES. A
+ * quoted token with a backslash could then end somewhere else for the server, so such text is
+ * refused: '...' when the server has escapes off, "..." always.
+ */
+function refuseLiteralBackslashes(text: string, backslashEscapes: boolean): void {
+  for (const token of tokenize(text, "mysql")) {
+    if (token.kind !== "string" || !token.text.includes("\\")) continue;
+    if (token.text.startsWith('"')) {
+      throw invalid(
+        "Remove backslashes from double-quoted text; the server may read it as a name, where backslashes are literal. Use single quotes for strings.",
+      );
+    }
+    if (!backslashEscapes) {
+      throw invalid(
+        "This server treats backslashes in strings literally (NO_BACKSLASH_ESCAPES); remove backslashes from quoted text.",
+      );
     }
   }
 }
@@ -397,7 +424,10 @@ export function checkDefinition(
   if (new TextEncoder().encode(text).length > M5_LIMITS.definitionBytes) {
     throw invalid("The definition is over 1 MB.");
   }
-  if (dialect === "mysql") refuseExecutableComments(text);
+  if (dialect === "mysql") {
+    refuseExecutableComments(text);
+    refuseLiteralBackslashes(text, expect.backslashEscapes);
+  }
   const routine = expect.kind === "procedure" || expect.kind === "function";
   const { source, tokens } = singleStatement(text, dialect, routine);
   const first = tokens[0];
