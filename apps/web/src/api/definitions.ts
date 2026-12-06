@@ -125,12 +125,17 @@ export function useRoutineStatement(
   });
 }
 
-/** A procedure can change anything in the database, so a run refreshes what's cached for it. */
+/**
+ * A procedure can change anything in the database, DDL included, so a run refreshes the object
+ * lists as well as the data cached for it.
+ */
 export function useRoutineRun(target: string, db: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: RoutineRunRequest) => definitionRequests.routineRun(target, db, request),
-    onSettled: () => client.invalidateQueries({ queryKey: dataKeys.db(target, db) }),
+    // Not awaited: the results show at once while the caches refetch.
+    onSuccess: () => void refreshDatabase(client, target, db),
+    onError: () => void client.invalidateQueries({ queryKey: dataKeys.db(target, db) }),
   });
 }
 

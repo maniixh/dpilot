@@ -1,12 +1,14 @@
 import { dialectOf, getEngine, type ViewDetails } from "@dpilot/shared";
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Link, useSearch } from "wouter";
+import { useIsReadOnlyTarget } from "../../api/connections.ts";
 import { useView } from "../../api/definitions.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { TableScreen } from "../data/TableScreen.tsx";
 import { databaseHref, parseViewTab, type ViewTab, viewHref } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import { DependenciesTab } from "./DependenciesTab.tsx";
+import { RefreshDialog } from "./RefreshDialog.tsx";
 import { SCREEN_PANEL_ID, ScreenTabs, screenTabId } from "./ScreenTabs.tsx";
 import { TargetStatus } from "./TargetStatus.tsx";
 import { viewTabs } from "./view-model.ts";
@@ -33,6 +35,8 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
   const ref = useMemo(() => ({ schema, table: name }), [schema, name]);
   const view = useView(target, db, ref);
   const details = view.data;
+  const readOnly = useIsReadOnlyTarget(target);
+  const [refreshing, setRefreshing] = useState(false);
   // Dependencies only exist where the engine reports them (not MariaDB or MySQL before 8.0.13).
   const hasDependencies = details === undefined ? null : details.dependencies !== null;
   const { tabs, active: tab } = viewTabs(parseViewTab(useSearch()), hasDependencies);
@@ -57,6 +61,31 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
             </span>
           )}
         </p>
+        {details?.materialized === true && state.status === "found" && (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setRefreshing(true)}
+              disabled={readOnly}
+              className={`${buttonClass.secondary} py-1.5`}
+            >
+              Refresh…
+            </button>
+            {readOnly && (
+              <span className="text-sm text-slate">
+                Refresh is off on a read-only connection.
+              </span>
+            )}
+          </div>
+        )}
+        {refreshing && details !== undefined && !readOnly && (
+          <RefreshDialog
+            target={target}
+            db={db}
+            details={details}
+            onClose={() => setRefreshing(false)}
+          />
+        )}
       </header>
 
       <ScreenTabs

@@ -8,6 +8,7 @@ import {
 } from "@dpilot/shared";
 import { lazy, Suspense } from "react";
 import { Link, useSearch } from "wouter";
+import { useIsReadOnlyTarget } from "../../api/connections.ts";
 import { useRoutine } from "../../api/definitions.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { Fact, Facts } from "../../ui/Facts.tsx";
@@ -19,6 +20,8 @@ import {
   routineHref,
 } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
+import { draftKey } from "./run-model.ts";
+import { RunForm } from "./RunForm.tsx";
 import { SCREEN_PANEL_ID, ScreenTabs, screenTabId } from "./ScreenTabs.tsx";
 import { TargetStatus } from "./TargetStatus.tsx";
 
@@ -47,6 +50,7 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
   const state = useTarget(target);
   const summary = state.status === "found" ? state.summary : undefined;
   const query = useRoutine(target, db, routine);
+  const readOnly = useIsReadOnlyTarget(target);
   const details = query.data;
   const requested = parseRoutineTab(useSearch());
   // Trigger functions only run from their triggers, so they have no Run tab. Until the details
@@ -115,10 +119,15 @@ export function RoutineScreen({ target, db, routine }: RoutineScreenProps) {
             />
           </Suspense>
         ) : tab === "run" ? (
-          <p className="border border-dashed border-rule p-6 text-slate">
-            Running {routine.kind === "procedure" ? "procedures" : "functions"} from this screen
-            isn't available yet. Open the SQL editor to call it.
-          </p>
+          <RunForm
+            // A different routine starts from its own remembered draft.
+            key={draftKey(target, db, details.ref)}
+            target={target}
+            db={db}
+            dialect={dialectOf(state.summary.engine)}
+            details={details}
+            readOnly={readOnly}
+          />
         ) : (
           <DetailsTab details={details} dialect={dialectOf(state.summary.engine)} />
         )}

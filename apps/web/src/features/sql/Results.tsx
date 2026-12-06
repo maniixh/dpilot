@@ -75,7 +75,7 @@ function Running({ cancelling }: { cancelling: boolean }) {
   return (
     <p role="status" className="flex items-baseline gap-3">
       <span aria-hidden className="size-2.5 animate-pulse rounded-full bg-flag" />
-      {cancelling ? "Cancellingâ€¦" : "Runningâ€¦"}
+      {cancelling ? "Cancelling…" : "Running…"}
       <span className="font-mono text-sm text-slate">{formatDuration(seconds * 1000)}</span>
     </p>
   );
@@ -217,7 +217,7 @@ function OutcomePanel({ outcome }: { outcome: StatementOutcome }) {
       {outcome.kind === "affected" && (
         <p>
           {outcome.affected.toLocaleString("en-US")} {outcome.affected === 1 ? "row" : "rows"}{" "}
-          affected{outcome.command === null ? "" : ` Â· ${outcome.command}`}
+          affected{outcome.command === null ? "" : ` · ${outcome.command}`}
         </p>
       )}
       {outcome.kind === "rows" &&
