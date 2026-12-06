@@ -345,11 +345,20 @@ describe("overview", () => {
         name: "price",
         kind: "f",
         args: "qty integer",
+        signature: "qty integer DEFAULT 1",
         returns: "numeric",
         comment: "the price",
         definition: null,
       },
-      { name: "touch", kind: "p", args: "", returns: null, comment: null, definition: null },
+      {
+        name: "touch",
+        kind: "p",
+        args: "",
+        signature: "",
+        returns: null,
+        comment: null,
+        definition: null,
+      },
     ]);
     const adapter = createPostgresSchemaAdapter(pgConfig, fake.factory, ctx);
     const summary = await adapter.routinesSummary("app", "public", false);
@@ -369,12 +378,14 @@ describe("overview", () => {
       routines: [
         {
           ref: { schema: "public", kind: "function", name: "price", args: "qty integer" },
+          signature: "qty integer DEFAULT 1",
           returns: "numeric",
           comment: "the price",
           definition: null,
         },
         {
           ref: { schema: "public", kind: "procedure", name: "touch", args: "" },
+          signature: "",
           returns: null,
           comment: "",
           definition: null,
@@ -389,6 +400,7 @@ describe("overview", () => {
         name: "price",
         kind: "f",
         args: "qty integer",
+        signature: "qty integer",
         returns: "numeric",
         comment: null,
         definition: "CREATE FUNCTION public.price ...",
@@ -399,6 +411,19 @@ describe("overview", () => {
 
     const mysql = new FakeSqlFactory();
     mysql.respond(/information_schema\.VIEWS/, [{ name: "recent", definition: "select 1" }]);
+    mysql.respond(/information_schema\.PARAMETERS/, [
+      {
+        name: "bump",
+        type: "PROCEDURE",
+        mode: "IN",
+        param: "min_total",
+        dataType: "decimal(10,2)",
+      },
+      { name: "bump", type: "PROCEDURE", mode: "OUT", param: "how_many", dataType: "int" },
+      // A function and a procedure may share a name; each gets its own list.
+      { name: "one", type: "PROCEDURE", mode: "IN", param: "x", dataType: "text" },
+      { name: "one", type: "FUNCTION", mode: "IN", param: "x", dataType: "int" },
+    ]);
     mysql.respond(/information_schema\.ROUTINES/, [
       { name: "bump", type: "PROCEDURE", returns: null, comment: "", definition: null },
       { name: "one", type: "FUNCTION", returns: "int", comment: "one", definition: null },
@@ -409,12 +434,14 @@ describe("overview", () => {
       routines: [
         {
           ref: { schema: null, kind: "procedure", name: "bump", args: null },
+          signature: "IN min_total decimal(10,2), OUT how_many int",
           returns: null,
           comment: "",
           definition: null,
         },
         {
           ref: { schema: null, kind: "function", name: "one", args: null },
+          signature: "x int",
           returns: "int",
           comment: "one",
           definition: null,
@@ -428,6 +455,62 @@ describe("overview", () => {
     ]);
     const withBodies = await mysqlAdapter.routinesSummary("app", null, true);
     expect(withBodies.routines[0]?.definition).toBe("RETURN 1");
+  });
+
+  test("the summary reads every routine's parameters in a fixed number of queries", async () => {
+    const counts: number[] = [];
+    for (const count of [1, 50]) {
+      const fake = new FakeSqlFactory();
+      const routines = names(count);
+      fake.respond(
+        /information_schema\.PARAMETERS/,
+        routines.map((name) => ({
+          name,
+          type: "FUNCTION",
+          mode: null,
+          param: "x",
+          dataType: "int",
+        })),
+      );
+      fake.respond(
+        /information_schema\.ROUTINES/,
+        routines.map((name) => ({
+          name,
+          type: "FUNCTION",
+          returns: "int",
+          comment: "",
+          definition: null,
+        })),
+      );
+      const adapter = createMysqlSchemaAdapter(mysqlConfig, fake.factory, ctx);
+      const summary = await adapter.routinesSummary("app", null, false);
+      expect(summary.routines.map((routine) => routine.signature)).toEqual(
+        routines.map(() => "x int"),
+      );
+      counts.push(fake.calls.length);
+    }
+    expect(counts[0]).toBe(counts[1]);
+  });
+
+  test("MySQL tables that differ only in case keep one order and one version", async () => {
+    const read = async (order: string[]) => {
+      const fake = mysqlSchema(1);
+      fake.respond(
+        /FROM information_schema\.TABLES WHERE TABLE_SCHEMA = \? ORDER BY/,
+        order.map((name) => ({ name, type: "BASE TABLE", comment: "" })),
+      );
+      return createMysqlSchemaAdapter(mysqlConfig, fake.factory, ctx).overview("app", null);
+    };
+    const one = await read(["users", "Users", "t0"]);
+    const other = await read(["Users", "users", "t0"]);
+    expect(one.tables.map((table) => table.name)).toEqual(["Users", "t0", "users"]);
+    expect(other.version).toBe(one.version);
+    // The catalog is asked for a binary order too.
+    const fake = mysqlSchema(1);
+    await createMysqlSchemaAdapter(mysqlConfig, fake.factory, ctx).overview("app", null);
+    const ordered = fake.calls.filter((call) => /ORDER BY/.test(call.text));
+    expect(ordered.length).toBeGreaterThan(0);
+    for (const call of ordered) expect(call.text).toContain("ORDER BY CAST(");
   });
 
   test("defaultText shows a default the way SQL would write it", () => {

@@ -268,6 +268,8 @@ export const routinesSummarySchema = z
       z
         .object({
           ref: routineRefSchema,
+          /** The parameter list as text, e.g. `IN min_total decimal(10,2), OUT how_many int`. */
+          signature: z.string(),
           returns: z.string().nullable(),
           comment: z.string(),
           definition: z.string().nullable(),

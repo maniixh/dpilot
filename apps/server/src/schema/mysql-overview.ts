@@ -24,6 +24,11 @@ import {
 } from "./overview.ts";
 
 const TABLE_TYPES = "('BASE TABLE', 'VIEW', 'SYSTEM VIEW')";
+/**
+ * information_schema compares names case-insensitively, so `Users` and `users` would tie and
+ * could come back in either order; a binary key keeps every read in the same order.
+ */
+const bin = (column: string) => `CAST(${column} AS BINARY)`;
 
 // Every read covers the whole database: the number of queries never depends on its size.
 const COUNTS_SQL =
@@ -33,15 +38,22 @@ const COUNTS_SQL =
   "(SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?) AS `columns`";
 const TABLES_SQL =
   "SELECT TABLE_NAME AS name, TABLE_TYPE AS type, TABLE_COMMENT AS comment " +
-  "FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME";
+  `FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY ${bin("TABLE_NAME")}`;
 const VIEWS_SQL =
   "SELECT TABLE_NAME AS name, VIEW_DEFINITION AS definition " +
-  "FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME";
+  `FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? ORDER BY ${bin("TABLE_NAME")}`;
 // RETURNS is a reserved word, so every alias is quoted.
 const ROUTINES_SQL = (bodies: boolean) =>
   "SELECT ROUTINE_NAME AS `name`, ROUTINE_TYPE AS `type`, DTD_IDENTIFIER AS `returns`, " +
   `ROUTINE_COMMENT AS \`comment\`, ${bodies ? "ROUTINE_DEFINITION" : "NULL"} AS \`definition\` ` +
-  "FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? ORDER BY ROUTINE_NAME, ROUTINE_TYPE";
+  "FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = ? " +
+  `ORDER BY ${bin("ROUTINE_NAME")}, ROUTINE_TYPE`;
+// Position 0 is a function's return value, not a parameter.
+const PARAMETERS_SQL =
+  "SELECT SPECIFIC_NAME AS `name`, ROUTINE_TYPE AS `type`, PARAMETER_MODE AS `mode`, " +
+  "PARAMETER_NAME AS `param`, DTD_IDENTIFIER AS `dataType` FROM information_schema.PARAMETERS " +
+  "WHERE SPECIFIC_SCHEMA = ? AND ORDINAL_POSITION > 0 " +
+  `ORDER BY ${bin("SPECIFIC_NAME")}, ROUTINE_TYPE, ORDINAL_POSITION`;
 
 const countsRow = z.object({ version: textish, tables: numberish, columns: numberish });
 const tableRow = z.object({ name: textish, type: textish, comment: textish.nullable() });
@@ -52,6 +64,13 @@ const routineRow = z.object({
   returns: textish.nullable(),
   comment: textish.nullable(),
   definition: textish.nullable(),
+});
+const parameterRow = z.object({
+  name: textish,
+  type: textish,
+  mode: textish.nullable(),
+  param: textish.nullable(),
+  dataType: textish,
 });
 
 const KINDS: Record<string, OverviewTable["kind"]> = {
@@ -66,16 +85,42 @@ const KINDS: Record<string, OverviewTable["kind"]> = {
  */
 function shared(functional: boolean) {
   return {
-    columnsSql: `${COLUMNS_SELECT}WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION`,
+    columnsSql:
+      `${COLUMNS_SELECT}WHERE TABLE_SCHEMA = ? ` +
+      `ORDER BY ${bin("TABLE_NAME")}, ORDINAL_POSITION`,
     indexesSql:
       `${INDEXES_SELECT(functional)}WHERE TABLE_SCHEMA = ? ` +
-      "ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX",
+      `ORDER BY ${bin("TABLE_NAME")}, ${bin("INDEX_NAME")}, SEQ_IN_INDEX`,
     foreignKeysSql:
       `${FOREIGN_KEY_SELECT}WHERE k.TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL ` +
-      "ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION",
+      `ORDER BY ${bin("k.TABLE_NAME")}, ${bin("k.CONSTRAINT_NAME")}, k.ORDINAL_POSITION`,
     columnRow: columnRow.extend({ relation: textish }),
     indexRow: indexRow.extend({ relation: textish }),
   };
+}
+
+/** By code unit, so the order (and the version) never depends on the server's collation. */
+function byName<T extends { name: string }>(rows: readonly T[]): T[] {
+  return [...rows].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * `IN a int, OUT b varchar(20)` for a procedure; `a int` for a function, whose parameters are
+ * all IN (the server still reports the mode).
+ */
+function signatures(rows: readonly z.output<typeof parameterRow>[]): Map<string, string> {
+  const lists = groupByTable(rows, (row) => JSON.stringify([row.type.toUpperCase(), row.name]));
+  return new Map(
+    [...lists].map(([key, params]) => [
+      key,
+      params
+        .map((row) => {
+          const mode = row.type.toUpperCase() === "PROCEDURE" ? row.mode : null;
+          return [mode, row.param, row.dataType].filter((part) => part).join(" ");
+        })
+        .join(", "),
+    ]),
+  );
 }
 
 export async function readMysqlOverview(
@@ -101,10 +146,12 @@ export async function readMysqlOverview(
     parseRows(foreignKeyRow, await sql.query(parts.foreignKeysSql, params)),
     (row) => row.fromTable,
   );
-  const listed = tables.flatMap((table) => {
-    const kind = KINDS[table.type.toUpperCase()];
-    return kind === undefined ? [] : [{ ...table, kind }];
-  });
+  const listed = byName(
+    tables.flatMap((table) => {
+      const kind = KINDS[table.type.toUpperCase()];
+      return kind === undefined ? [] : [{ ...table, kind }];
+    }),
+  );
   return finishOverview({
     db,
     schema: null,
@@ -137,6 +184,7 @@ export async function readMysqlRoutinesSummary(
 ): Promise<RoutinesSummary> {
   const views = parseRows(viewRow, await sql.query(VIEWS_SQL, [db]));
   const routines = parseRows(routineRow, await sql.query(ROUTINES_SQL(bodies), [db]));
+  const params = signatures(parseRows(parameterRow, await sql.query(PARAMETERS_SQL, [db])));
   return {
     views: views.map((view) => ({
       name: view.name,
@@ -150,6 +198,7 @@ export async function readMysqlRoutinesSummary(
       return [
         {
           ref: { schema: null, kind, name: routine.name, args: null },
+          signature: params.get(JSON.stringify([type, routine.name])) ?? "",
           returns: kind === "function" ? routine.returns : null,
           comment: routine.comment ?? "",
           definition: bodies ? routine.definition : null,

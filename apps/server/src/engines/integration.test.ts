@@ -1698,6 +1698,10 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
                 "ON DELETE CASCADE)",
               "CREATE INDEX m5_child_by_region ON public.m5_child (region, parent_id)",
               "CREATE VIEW public.m5_overview_v AS SELECT id FROM public.m5_child",
+              "CREATE PROCEDURE public.m5_sum_proc(IN min_total numeric(10,2), " +
+                "OUT how_many integer) LANGUAGE plpgsql AS $$ BEGIN how_many := 1; END $$",
+              "CREATE FUNCTION public.m5_sum_fn(x integer) RETURNS integer " +
+                "LANGUAGE sql AS 'SELECT x'",
             ]
           : [
               "CREATE TABLE m5_parent (id INT, region VARCHAR(10), " +
@@ -1710,6 +1714,9 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
                 "REFERENCES m5_parent (id, region) ON DELETE CASCADE, " +
                 "KEY m5_child_by_region (region, parent_id))",
               "CREATE VIEW m5_overview_v AS SELECT id FROM m5_child",
+              "CREATE PROCEDURE m5_sum_proc(IN min_total DECIMAL(10,2), OUT how_many INT) " +
+                "BEGIN SET how_many = 1; END",
+              "CREATE FUNCTION m5_sum_fn(x INT) RETURNS INT DETERMINISTIC RETURN x",
             ];
         const keysOf = (fks: readonly Omit<OverviewForeignKey, "schema" | "table">[]) =>
           fks
@@ -1782,9 +1789,22 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
             });
           }
           expect(compared).toBeGreaterThanOrEqual(2);
+
+          const summary = await adapter.routinesSummary(SCRATCH_DB, schemaName, false);
+          const signatureOf = (name: string) =>
+            summary.routines.find((routine) => routine.ref.name === name)?.signature;
+          const intType = fixture.engine === "mariadb" ? "int(11)" : pg ? "integer" : "int";
+          expect(signatureOf("m5_sum_proc")).toBe(
+            pg
+              ? "IN min_total numeric, OUT how_many integer"
+              : `IN min_total decimal(10,2), OUT how_many ${intType}`,
+          );
+          expect(signatureOf("m5_sum_fn")).toBe(`x ${intType}`);
         } finally {
           await raw(
             "DROP VIEW IF EXISTS m5_overview_v",
+            "DROP PROCEDURE IF EXISTS m5_sum_proc",
+            "DROP FUNCTION IF EXISTS m5_sum_fn",
             "DROP TABLE IF EXISTS m5_child",
             "DROP TABLE IF EXISTS m5_parent",
             ...(pg ? ["DROP SCHEMA IF EXISTS m5_other CASCADE"] : []),

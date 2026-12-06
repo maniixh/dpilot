@@ -447,7 +447,6 @@ const replaceView = (version: string) => ({
 });
 
 describe("definition preview and apply", () => {
-
   test("preview and apply build the same statements", async () => {
     view = viewOf(false);
     const preview = await service.definitionPreview("c.1", "app", replaceView("v1"));

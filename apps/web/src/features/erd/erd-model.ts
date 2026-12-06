@@ -66,17 +66,23 @@ export function canShowAll(overview: SchemaOverview): boolean {
   return tableCount(overview) <= M5_LIMITS.erdShowAllMax;
 }
 
-/** Tables of the overview linked to `id` by an FK either way; never itself, never a ghost. */
-export function neighbours(overview: SchemaOverview, id: string): string[] {
+/** Each table's neighbours: tables linked by an FK either way, never itself, never a ghost. */
+function adjacency(overview: SchemaOverview): Map<string, Set<string>> {
   const tables = tableIds(overview);
-  const found = new Set<string>();
+  const links = new Map<string, Set<string>>([...tables].map((id) => [id, new Set<string>()]));
   for (const key of overview.foreignKeys) {
     const from = fromId(key);
     const to = toId(key);
-    if (from === id && to !== id && tables.has(to)) found.add(to);
-    if (to === id && from !== id && tables.has(from)) found.add(from);
+    if (from === to || !tables.has(from) || !tables.has(to)) continue;
+    links.get(from)?.add(to);
+    links.get(to)?.add(from);
   }
-  return [...found];
+  return links;
+}
+
+/** Tables of the overview linked to `id` by an FK either way; never itself, never a ghost. */
+export function neighbours(overview: SchemaOverview, id: string): string[] {
+  return [...(adjacency(overview).get(id) ?? [])];
 }
 
 /** The visible set plus `id` and its direct neighbours; the input is left alone. */
@@ -95,6 +101,8 @@ function ghostTable(schema: string | null, name: string): OverviewTable {
 export function buildGraph(overview: SchemaOverview, options: GraphOptions): ErdGraph {
   const { showViews, visible } = options;
   const known = new Set(overview.tables.map((table) => nodeId(table.schema, table.name)));
+  // Built once: focus mode counts every shown node's hidden neighbours.
+  const links = visible === null ? null : adjacency(overview);
   const shownIds = new Set<string>();
   const nodes: ErdNode[] = [];
   for (const table of overview.tables) {
@@ -107,9 +115,9 @@ export function buildGraph(overview: SchemaOverview, options: GraphOptions): Erd
       table,
       ghost: false,
       hiddenNeighbours:
-        visible === null
+        visible === null || links === null
           ? 0
-          : neighbours(overview, id).filter((other) => !visible.has(other)).length,
+          : [...(links.get(id) ?? [])].filter((other) => !visible.has(other)).length,
       columnsShown: Math.min(table.columns.length, M5_LIMITS.nodeColumns),
     });
   }

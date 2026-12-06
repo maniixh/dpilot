@@ -55,6 +55,7 @@ const VIEWS_SQL = `SELECT c.relname::text AS name, c.relkind::text AS kind,
 // The routines the sidebar lists: functions and procedures, without extension members.
 const ROUTINES_SQL = (bodies: boolean) => `SELECT p.proname::text AS name,
   p.prokind::text AS kind, pg_get_function_identity_arguments(p.oid) AS args,
+  pg_get_function_arguments(p.oid) AS signature,
   CASE WHEN p.prokind = 'p' THEN NULL ELSE pg_get_function_result(p.oid) END AS returns,
   obj_description(p.oid, 'pg_proc') AS comment,
   ${bodies ? "pg_get_functiondef(p.oid)" : "NULL::text"} AS definition
@@ -83,6 +84,7 @@ const routineRow = z.object({
   name: textish,
   kind: textish,
   args: textish,
+  signature: textish,
   returns: textish.nullable(),
   comment: textish.nullable(),
   definition: textish.nullable(),
@@ -189,6 +191,7 @@ export async function readPostgresRoutinesSummary(
         name: routine.name,
         args: routine.args,
       },
+      signature: routine.signature,
       returns: routine.returns,
       comment: routine.comment ?? "",
       definition: bodies ? routine.definition : null,
