@@ -17,6 +17,7 @@ import {
   type PrintTable,
   printTables,
   printTitle,
+  referencedByNote,
   refTableName,
   routineKindLabel,
   routineSignature,
@@ -367,6 +368,7 @@ function TableSection({
       )}
       {entry.incoming.length > 0 && (
         <Part title="Referenced by">
+          <p className="mb-1 text-sm text-slate">{referencedByNote(overview)}</p>
           <ul className="flex flex-col gap-1 text-sm">
             {entry.incoming.map((fk) => (
               <li key={`${fk.table}\u0000${fk.name}`}>

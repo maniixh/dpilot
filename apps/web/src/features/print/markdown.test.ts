@@ -141,6 +141,8 @@ Customer accounts.
 
 #### Referenced by
 
+Only references from this schema are listed.
+
 - \`orders_customer_fk\`: \`orders\` (\`customer_id\`) to (\`id\`), on delete cascade, on update no action
 
 ### \`orders\`
@@ -237,6 +239,38 @@ describe("schema markdown", () => {
     expect(text).toContain("| ``x`y`` | `int` | no | `'a\\|b'` |  | one \\| two three |\n");
     expect(text).toContain("| `` `z `` | `int` | yes |  |  |  |\n");
     expect(text).toContain("## Views\n\nNone.\n\n## Routines\n\nNone.\n");
+  });
+
+  test("a comment can't open a code block, strike through or decode an entity", () => {
+    const table = overview.tables[0];
+    if (table === undefined) throw new Error("fixture");
+    for (const [comment, line] of [
+      ["~~~ fenced", "\\~\\~\\~ fenced"],
+      ["    indented", "indented"],
+      ["~~gone~~ &lt;b&gt;", "\\~\\~gone\\~\\~ \\&lt;b\\&gt;"],
+      ["  - item", "\\- item"],
+      ["1. first", "1\\. first"],
+    ] as const) {
+      const odd = { ...overview, tables: [{ ...table, comment }] };
+      const input = { target: "pg", overview: odd, summary, generatedAt, bodies: false };
+      expect(schemaMarkdown(input)).toContain(`### \`customers\`\n\n${line}\n\n#### Columns`);
+    }
+  });
+
+  test("code spans keep edge spaces", () => {
+    const table = overview.tables[0];
+    if (table === undefined) throw new Error("fixture");
+    const column = {
+      name: " x ",
+      type: "int",
+      nullable: true,
+      default: " y",
+      comment: "",
+      pk: null,
+    };
+    const odd = { ...overview, tables: [{ ...table, columns: [column], indexes: [] }] };
+    const input = { target: "pg", overview: odd, summary, generatedAt, bodies: false };
+    expect(schemaMarkdown(input)).toContain("| `  x  ` | `int` | yes | `  y ` |  |  |\n");
   });
 
   test("includes routine bodies only when asked", () => {

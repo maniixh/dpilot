@@ -1,20 +1,24 @@
 import type { DatabaseOp, Dialect, SchemaOp, TableOp, TableRef } from "@dpilot/shared";
 import {
   databaseHref,
+  editDefinitionHref,
+  erdHref,
   type ExplorerPath,
+  newDefinitionHref,
   newTableHref,
   parseRoutineTab,
   parseTableTab,
   parseViewTab,
+  printHref,
   routineHref,
   tableHref,
   viewHref,
 } from "../explorer/paths.ts";
 
 /**
- * Where to go after a schema is dropped or renamed while one of its tables, views or routines
- * is on screen: the database page for a drop, the same page under the new name for a rename.
- * Null to stay.
+ * Where to go after a schema is dropped or renamed while a page in it is on screen (a table,
+ * view, routine, new table, definition editor, diagram or print): the database page for a
+ * drop, the same page under the new name for a rename. Null to stay.
  */
 export function schemaOpRedirect(
   path: ExplorerPath | null,
@@ -23,14 +27,7 @@ export function schemaOpRedirect(
   where: { target: string; db: string },
 ): string | null {
   if (path === null) return null;
-  if (
-    path.kind !== "table" &&
-    path.kind !== "new-table" &&
-    path.kind !== "view" &&
-    path.kind !== "routine"
-  ) {
-    return null;
-  }
+  if (path.kind === "target" || path.kind === "database" || path.kind === "editor") return null;
   if (path.target !== where.target || path.db !== where.db) return null;
   const schema = path.kind === "routine" ? path.ref.schema : path.schema;
   if (op.kind === "create" || schema !== op.name) return null;
@@ -51,6 +48,14 @@ export function schemaOpRedirect(
       );
     case "table":
       return tableHref(target, db, op.to, path.table, parseTableTab(search));
+    case "erd":
+      return erdHref(target, db, op.to);
+    case "print":
+      return printHref(target, db, op.to);
+    case "definition-new":
+      return newDefinitionHref(target, db, op.to, path.definitionKind);
+    case "definition-edit":
+      return editDefinitionHref(target, db, op.to, path.definitionKind, path.name, path.args);
   }
 }
 

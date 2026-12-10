@@ -68,6 +68,12 @@ export function routineSignature(routine: SummaryRoutine): string {
   return `${routine.ref.name}(${routine.signature})`;
 }
 
+/** Incoming FKs come from the overview, which covers only the printed schema or database. */
+export function referencedByNote(overview: SchemaOverview): string {
+  const scope = overview.schema === null ? "database" : "schema";
+  return `Only references from this ${scope} are listed.`;
+}
+
 /** MySQL reports a view's query and a routine's body, not the CREATE statement. */
 export function definitionNote(overview: SchemaOverview, what: "view" | "routine"): string | null {
   if (overview.schema !== null) return null;
@@ -104,12 +110,15 @@ const longestRun = (text: string) =>
   Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
 
 /** Plain text with Markdown's inline syntax escaped, on one line. */
-const text = (value: string) => oneLine(value).replace(/[\\`*_[\]<>|]/g, "\\$&");
+const text = (value: string) => oneLine(value).replace(/[\\`*_~&[\]<>|]/g, "\\$&");
 
-/** Text that starts a block: a heading, list or rule marker at its start is escaped too. */
+/**
+ * Text that starts a block. Leading whitespace is dropped (four spaces would open a code
+ * block), and a heading, list or rule marker at its start is escaped.
+ */
 function paragraph(value: string): string {
-  return text(value).replace(/^(\s*)([#+=-]|\d+(?=[.)]))/, (_, space: string, lead: string) =>
-    /^\d/.test(lead) ? `${space}${lead}\\` : `${space}\\${lead}`,
+  return text(value.trimStart()).replace(/^([#+=-]|\d+(?=[.)]))/, (lead: string) =>
+    /^\d/.test(lead) ? `${lead}\\` : `\\${lead}`,
   );
 }
 
@@ -117,7 +126,9 @@ function paragraph(value: string): string {
 function code(value: string): string {
   const line = oneLine(value);
   const fence = "`".repeat(longestRun(line) + 1);
-  const pad = line.startsWith("`") || line.endsWith("`") ? " " : "";
+  // CommonMark strips one space from each end when both ends have one, so pad to keep them.
+  const edge = /^[` ]|[` ]$/.test(line) && !/^ +$/.test(line);
+  const pad = edge ? " " : "";
   return `${fence}${pad}${line}${pad}${fence}`;
 }
 
@@ -212,6 +223,7 @@ export function schemaMarkdown(input: MarkdownInput): string {
     }
     if (entry.incoming.length > 0) {
       add("#### Referenced by");
+      add(referencedByNote(overview));
       add(
         ...entry.incoming.map((fk) => {
           const from = `${code(fk.table)} ${columnList(fk.columns)}`;

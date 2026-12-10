@@ -126,6 +126,8 @@ rail, not a security boundary. For real protection, connect with a database user
 - The print shows MySQL/MariaDB view and routine definitions as the server reports them: the
   query or body only, not the full `CREATE` statement. PostgreSQL gives the full statement. The
   diagram isn't part of the print; export it instead.
+- The print's "Referenced by" lists only foreign keys from the printed schema or database;
+  references from other schemas or databases aren't shown.
 - A read-only connection allows no creating, editing, dropping or materialized-view refresh.
   Procedures don't run there, because a procedure can commit or run DDL. Functions run inside
   a read-only transaction that is rolled back.

@@ -79,6 +79,39 @@ describe("schemaOpRedirect", () => {
     expect(schemaOpRedirect({ ...view, schema: "other" }, "", rename, where)).toBeNull();
   });
 
+  test("follows the diagram, print and definition editors through a rename or drop", () => {
+    const rename = { kind: "rename", name: "sales", to: "shop" } as const;
+    const drop = { kind: "drop", name: "sales", confirmName: "sales" } as const;
+    const scope = { target: "c.1", db: "d", schema: "sales" } as const;
+    const erd = { kind: "erd", ...scope } as const;
+    const print = { kind: "print", ...scope } as const;
+    const created = { kind: "definition-new", ...scope, definitionKind: "view" } as const;
+    const edited = {
+      kind: "definition-edit",
+      ...scope,
+      definitionKind: "function",
+      name: "f",
+      args: "integer, text",
+    } as const;
+    expect(schemaOpRedirect(erd, "", rename, where)).toBe("/c/c.1/db/d/schema/shop/erd");
+    expect(schemaOpRedirect(print, "", rename, where)).toBe("/c/c.1/db/d/schema/shop/print");
+    expect(schemaOpRedirect(created, "", rename, where)).toBe(
+      "/c/c.1/db/d/schema/shop/definition/new/view",
+    );
+    expect(schemaOpRedirect(edited, "?args=integer%2C%20text", rename, where)).toBe(
+      "/c/c.1/db/d/schema/shop/definition/edit/function/f?args=integer%2C%20text",
+    );
+    for (const path of [erd, print, created, edited]) {
+      expect(schemaOpRedirect(path, "", drop, where)).toBe("/c/c.1/db/d");
+      const elsewhere = { ...path, schema: "other" };
+      expect(schemaOpRedirect(elsewhere, "", rename, where)).toBeNull();
+      expect(schemaOpRedirect(elsewhere, "", drop, where)).toBeNull();
+      expect(schemaOpRedirect({ ...path, db: "x" }, "", drop, where)).toBeNull();
+    }
+    // A MySQL page has no schema, so a schema op never moves it.
+    expect(schemaOpRedirect({ ...erd, schema: null }, "", drop, where)).toBeNull();
+  });
+
   test("stays put for other schemas, databases, create and non-table pages", () => {
     const drop = { kind: "drop", name: "other", confirmName: "other" } as const;
     expect(schemaOpRedirect(inside, "", drop, where)).toBeNull();
