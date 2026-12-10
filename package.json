@@ -12,7 +12,7 @@
     "compile": "bun run build && bun run --filter \"@dpilot/server\" compile",
     "test": "bun test",
     "typecheck": "bun run --filter \"*\" typecheck && bunx tsc --noEmit -p scripts",
-    "lint": "bunx biome check .",
+    "lint": "bunx biome check --max-diagnostics=none .",
     "format": "bunx biome check --write ."
   },
   "devDependencies": {

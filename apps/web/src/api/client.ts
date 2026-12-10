@@ -11,6 +11,8 @@ export class ApiError extends Error {
     /** The server's machine-readable error code, when it sent one. */
     readonly code: string | null,
     message: string | null,
+    /** The parsed error body, for errors that carry more than a message (e.g. failed DDL). */
+    readonly body: unknown = null,
   ) {
     super(message ?? `Request failed with HTTP ${status}`);
   }
@@ -40,7 +42,7 @@ export async function unwrapEmpty(response: Promise<ClientResponse<unknown>>): P
   if (!res.ok) throw await toApiError(res);
 }
 
-async function toApiError(res: ClientResponse<unknown>): Promise<ApiError> {
+export async function toApiError(res: ClientResponse<unknown>): Promise<ApiError> {
   const body: unknown = await res.json().catch(() => null);
   if (typeof body !== "object" || body === null) return new ApiError(res.status, null, null);
   const { error, message } = body as { error?: unknown; message?: unknown };
@@ -48,5 +50,6 @@ async function toApiError(res: ClientResponse<unknown>): Promise<ApiError> {
     res.status,
     typeof error === "string" ? error : null,
     typeof message === "string" ? message : null,
+    body,
   );
 }

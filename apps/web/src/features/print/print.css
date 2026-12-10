@@ -1,0 +1,48 @@
+/* The schema print: the app chrome and the page's own toolbar are left off paper. */
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  html {
+    background: white;
+  }
+
+  [data-print-hide] {
+    display: none !important;
+  }
+
+  .print-page {
+    color: black;
+    font-size: 10.5pt;
+  }
+
+  .print-page a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  /* Keep a table's section on one page where it fits; a longer one breaks as it must. */
+  .print-section {
+    break-inside: avoid;
+  }
+
+  .print-page h2,
+  .print-page h3,
+  .print-page h4 {
+    break-after: avoid;
+  }
+
+  .print-page tr {
+    break-inside: avoid;
+  }
+
+  .print-page pre {
+    overflow: visible;
+    white-space: pre-wrap;
+  }
+
+  .print-page .overflow-x-auto {
+    overflow: visible;
+  }
+}
