@@ -19,8 +19,8 @@ import {
 } from "../../api/explorer.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { Modal } from "../../ui/Modal.tsx";
-import type { DefinitionObject } from "../routines/definition-model.ts";
 import { DropDefinitionFlow } from "../routines/DropDefinitionFlow.tsx";
+import type { DefinitionObject } from "../routines/definition-model.ts";
 import { type NewDefinitionKind, newDefinitionKinds } from "../routines/templates.ts";
 import {
   type DatabaseAction,

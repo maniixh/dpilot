@@ -140,9 +140,7 @@ export function buildGraph(overview: SchemaOverview, options: GraphOptions): Erd
       id: JSON.stringify([from, key.name]),
       from,
       to,
-      label: key.columns
-        .map((column, i) => `${column} → ${key.refColumns[i] ?? "?"}`)
-        .join(", "),
+      label: key.columns.map((column, i) => `${column} → ${key.refColumns[i] ?? "?"}`).join(", "),
       columns: key.columns,
       self: from === to,
     });
@@ -151,10 +149,7 @@ export function buildGraph(overview: SchemaOverview, options: GraphOptions): Erd
 }
 
 /** The node, its edges and the nodes at their other ends. */
-export function highlight(
-  graph: ErdGraph,
-  id: string,
-): { nodes: Set<string>; edges: Set<string> } {
+export function highlight(graph: ErdGraph, id: string): { nodes: Set<string>; edges: Set<string> } {
   const nodes = new Set([id]);
   const edges = new Set<string>();
   for (const edge of graph.edges) {

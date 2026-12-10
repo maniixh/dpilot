@@ -149,9 +149,7 @@ export const TableNode = memo(function TableNode({ id, data, selected }: NodePro
             <span className={`min-w-0 truncate ${column.pk !== null ? "font-semibold" : ""}`}>
               {column.name}
             </span>
-            <span className="ml-auto min-w-0 shrink truncate pl-2 text-slate">
-              {column.type}
-            </span>
+            <span className="ml-auto min-w-0 shrink truncate pl-2 text-slate">{column.type}</span>
             {fk && (
               <Handle
                 type="source"

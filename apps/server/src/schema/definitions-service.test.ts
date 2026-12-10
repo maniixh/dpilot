@@ -711,9 +711,7 @@ describe("definition preview and apply", () => {
     await service.definitionApply("c.1", "app", replaceView("v1"));
     expect(invalidated).toEqual(["c.1/app"]);
     applyError = new SchemaError("ddl_failed", "boom");
-    await expect(service.definitionApply("c.1", "app", replaceView("v1"))).rejects.toBe(
-      applyError,
-    );
+    await expect(service.definitionApply("c.1", "app", replaceView("v1"))).rejects.toBe(applyError);
     expect(invalidated).toEqual(["c.1/app", "c.1/app"]);
   });
 });

@@ -422,7 +422,10 @@ describe("PostgreSQL runDefinition", () => {
   });
 
   test("rolls back when the text replaced a different existing overload", async () => {
-    const lists = [["x integer", "x text"], ["x integer", "x text"]];
+    const lists = [
+      ["x integer", "x text"],
+      ["x integer", "x text"],
+    ];
     const { fake, adapter } = guarded(lists, ["100", "100"]);
     await expect(adapter.runDefinition("app", [replace], true, guard)).rejects.toMatchObject(
       changesArgs,

@@ -72,9 +72,7 @@ describe("checkDefinition accepts", () => {
 
   test("a trailing semicolon is stripped", () => {
     const text = "CREATE PROCEDURE p() BEGIN SELECT 1; END;\n";
-    expect(check(text, "mysql", "procedure").body).toBe(
-      "CREATE PROCEDURE p() BEGIN SELECT 1; END",
-    );
+    expect(check(text, "mysql", "procedure").body).toBe("CREATE PROCEDURE p() BEGIN SELECT 1; END");
     expect(check("CREATE VIEW v AS SELECT 1;", "mysql", "view").body).toBe(
       "CREATE VIEW v AS SELECT 1",
     );
@@ -131,7 +129,7 @@ END`;
   });
 
   test("PostgreSQL ignores the backslash setting", () => {
-    const text = 'CREATE VIEW public.v AS SELECT \'a\\b\' AS x, 1 AS "c\\d"';
+    const text = "CREATE VIEW public.v AS SELECT 'a\\b' AS x, 1 AS \"c\\d\"";
     const checked = check(text, "postgres", "view", { backslashEscapes: false });
     expect(checked.body).toBe(text);
   });
@@ -148,8 +146,7 @@ END`;
     for (const standardStrings of [true, false]) {
       const escaped = "CREATE VIEW public.v AS SELECT E'a\\nb' AS x";
       expect(check(escaped, "postgres", "view", { standardStrings }).body).toBe(escaped);
-      const dollar =
-        "CREATE FUNCTION public.f() RETURNS text LANGUAGE sql AS $$ SELECT 'a\\b' $$";
+      const dollar = "CREATE FUNCTION public.f() RETURNS text LANGUAGE sql AS $$ SELECT 'a\\b' $$";
       expect(check(dollar, "postgres", "function", { standardStrings }).body).toBe(dollar);
     }
   });
@@ -435,8 +432,7 @@ describe("checkDefinition rejects", () => {
       /Create it as new, then drop the old one/,
     );
     rejects(
-      () =>
-        check("CREATE VIEW public.w AS SELECT 1", "postgres", "view", { same: { name: "v" } }),
+      () => check("CREATE VIEW public.w AS SELECT 1", "postgres", "view", { same: { name: "v" } }),
       /Create it as new, then drop the old one/,
     );
     rejects(

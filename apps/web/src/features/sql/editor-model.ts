@@ -92,10 +92,7 @@ export function statementLabel(
     : `Statement ${n}`;
 }
 
-export function outcomeTitle(
-  outcome: StatementOutcome,
-  multi: ReadonlySet<number> = NONE,
-): string {
+export function outcomeTitle(outcome: StatementOutcome, multi: ReadonlySet<number> = NONE): string {
   const label = statementLabel(outcome, multi);
   switch (outcome.kind) {
     case "rows": {

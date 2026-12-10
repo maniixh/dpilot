@@ -86,9 +86,7 @@ export function ViewScreen({ target, db, schema, name }: ViewScreenProps) {
               </button>
             )}
             {materialized && readOnly && (
-              <span className="text-sm text-slate">
-                Refresh is off on a read-only connection.
-              </span>
+              <span className="text-sm text-slate">Refresh is off on a read-only connection.</span>
             )}
             {editable && (
               <>

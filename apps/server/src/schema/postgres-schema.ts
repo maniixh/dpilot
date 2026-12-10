@@ -17,12 +17,7 @@ import { z } from "zod";
 import type { ConnectionConfig } from "../connections/types.ts";
 import { numberish, parseRows, textish } from "../engines/rows.ts";
 import type { AdapterContext, SqlClientFactory } from "../engines/types.ts";
-import {
-  clientCache,
-  guardedSchema,
-  runDefinitionStatements,
-  runStatements,
-} from "./catalog.ts";
+import { clientCache, guardedSchema, runDefinitionStatements, runStatements } from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { createTableScript } from "./postgres-ddl.ts";
@@ -662,9 +657,7 @@ export function createPostgresSchemaAdapter(
         readPostgresRoutine(clients.get(db), ref.schema ?? DEFAULT_SCHEMA, ref),
       ),
     view: (db, ref) =>
-      guardedSchema(config, ctx, () =>
-        readPostgresView(clients.get(db), schemaOf(ref), ref.table),
-      ),
+      guardedSchema(config, ctx, () => readPostgresView(clients.get(db), schemaOf(ref), ref.table)),
     routineIdentities: (db, schema, kind, name) =>
       guardedSchema(config, ctx, () =>
         postgresRoutineIdentities(clients.get(db), schema, kind, name),

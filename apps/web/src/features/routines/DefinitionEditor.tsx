@@ -106,9 +106,7 @@ function NewDefinition(props: DefinitionEditorScreenProps & { engine: EngineId }
   const info = useServerInfo(target);
   const template = useMemo(
     () =>
-      templateKinds(dialect).includes(kind)
-        ? definitionTemplate(dialect, kind, db, schema)
-        : null,
+      templateKinds(dialect).includes(kind) ? definitionTemplate(dialect, kind, db, schema) : null,
     [dialect, kind, db, schema],
   );
   if (template === null) return <Refusal>MySQL and MariaDB have no materialized views.</Refusal>;

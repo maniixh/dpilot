@@ -19,12 +19,7 @@ import type { ConnectionConfig } from "../connections/types.ts";
 import { qualified } from "../engines/dialect.ts";
 import { numberish, parseRows, textish } from "../engines/rows.ts";
 import type { AdapterContext, SqlClient, SqlClientFactory } from "../engines/types.ts";
-import {
-  clientCache,
-  guardedSchema,
-  runDefinitionStatements,
-  runStatements,
-} from "./catalog.ts";
+import { clientCache, guardedSchema, runDefinitionStatements, runStatements } from "./catalog.ts";
 import { schemaFeatures } from "./features.ts";
 import type { LiteralMode } from "./literals.ts";
 import { readMysqlOverview, readMysqlRoutinesSummary } from "./mysql-overview.ts";
@@ -45,8 +40,7 @@ export const COLUMNS_SELECT =
   "DATA_TYPE AS dataType, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS defaultValue, " +
   "EXTRA AS extra, COLUMN_COMMENT AS comment, COLLATION_NAME AS collation, " +
   "GENERATION_EXPRESSION AS generation FROM information_schema.COLUMNS ";
-const COLUMNS_SQL =
-  `${COLUMNS_SELECT}WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`;
+const COLUMNS_SQL = `${COLUMNS_SELECT}WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION`;
 const INDEX_COLUMNS =
   "TABLE_NAME AS relation, INDEX_NAME AS indexName, NON_UNIQUE AS nonUnique, " +
   "SEQ_IN_INDEX AS seq, COLUMN_NAME AS `column`, COLLATION AS collation, SUB_PART AS subPart, " +

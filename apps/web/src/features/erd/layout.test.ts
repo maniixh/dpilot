@@ -104,11 +104,7 @@ describe("diagram layout input", () => {
     settle(waiting, { id: 2, error: "boom" });
     // Malformed, but with an id: only that request fails.
     settle(waiting, { id: 3, positions: "nope" });
-    expect(outcomes).toEqual([
-      "1:5",
-      "2!boom",
-      "3!The layout worker sent an unexpected reply.",
-    ]);
+    expect(outcomes).toEqual(["1:5", "2!boom", "3!The layout worker sent an unexpected reply."]);
     expect([...waiting.keys()]).toEqual([4]);
     // Malformed with no id: everything waiting fails.
     settle(waiting, "garbage");

@@ -372,8 +372,8 @@ function TableSection({
           <ul className="flex flex-col gap-1 text-sm">
             {entry.incoming.map((fk) => (
               <li key={`${fk.table}\u0000${fk.name}`}>
-                <Mono>{fk.name}</Mono>: <Mono>{fk.table}</Mono> <Columns names={fk.columns} />{" "}
-                to <Columns names={fk.refColumns} />, {fkActions(fk)}
+                <Mono>{fk.name}</Mono>: <Mono>{fk.table}</Mono> <Columns names={fk.columns} /> to{" "}
+                <Columns names={fk.refColumns} />, {fkActions(fk)}
               </li>
             ))}
           </ul>

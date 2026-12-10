@@ -40,8 +40,8 @@ export function RefreshDialog({ target, db, details, onClose }: RefreshDialogPro
       {(close) => (
         <div className="mt-4 flex flex-col gap-4">
           <p>
-            Refreshing runs the view's query again and replaces its stored rows. It can take a
-            while on a big view.
+            Refreshing runs the view's query again and replaces its stored rows. It can take a while
+            on a big view.
           </p>
           {details.canRefreshConcurrently ? (
             <label className="flex items-center gap-2">

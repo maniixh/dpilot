@@ -40,10 +40,10 @@ import {
   FkEdge,
   type FkFlowEdge,
   HEADER_HANDLE,
-  TableNode,
-  type TableFlowNode,
-  type TableNodeData,
   TARGET_HANDLE,
+  type TableFlowNode,
+  TableNode,
+  type TableNodeData,
 } from "./TableNode.tsx";
 
 interface ErdScreenProps {

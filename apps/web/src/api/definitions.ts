@@ -50,9 +50,7 @@ export const definitionRequests = {
       }),
     ),
   routineRun: (target: string, db: string, request: RoutineRunRequest) =>
-    unwrap(
-      api.c[":target"].db[":db"].routine.run.$post({ ...dbParam(target, db), json: request }),
-    ),
+    unwrap(api.c[":target"].db[":db"].routine.run.$post({ ...dbParam(target, db), json: request })),
   viewRefresh: (target: string, db: string, request: ViewRefreshRequest) =>
     unwrap(
       api.c[":target"].db[":db"].view.refresh.$post({ ...dbParam(target, db), json: request }),

@@ -20,7 +20,7 @@ function reply(message: LayoutReply) {
   postMessage(message);
 }
 
-onmessage = async (event: MessageEvent<unknown>) => {
+self.addEventListener("message", async (event: MessageEvent<unknown>) => {
   const request = requestSchema.safeParse(event.data);
   if (!request.success) {
     // Answer a malformed request when its id can be read, so the caller's promise settles.
@@ -31,11 +31,13 @@ onmessage = async (event: MessageEvent<unknown>) => {
   const { id, graph } = request.data;
   try {
     const laidOut = await elk.layout(graph);
-    const positions = (laidOut.children ?? []).map(
-      (child): [string, number, number] => [child.id, child.x ?? 0, child.y ?? 0],
-    );
+    const positions = (laidOut.children ?? []).map((child): [string, number, number] => [
+      child.id,
+      child.x ?? 0,
+      child.y ?? 0,
+    ]);
     reply({ id, positions });
   } catch (error) {
     reply({ id, error: error instanceof Error ? error.message : "The layout failed." });
   }
-};
+});

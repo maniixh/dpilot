@@ -292,7 +292,13 @@ describe("value validation", () => {
   test("refuses more than 100 values", () => {
     const params = Array.from({ length: 101 }, () => param("a", "in", "int"));
     const fn = details("function", "f", params, null);
-    refused(() => buildRoutineCall(fn, params.map(() => value("1")), MYSQL));
+    refused(() =>
+      buildRoutineCall(
+        fn,
+        params.map(() => value("1")),
+        MYSQL,
+      ),
+    );
   });
 });
 

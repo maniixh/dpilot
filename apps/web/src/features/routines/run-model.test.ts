@@ -14,11 +14,7 @@ import {
   validateDraft,
 } from "./run-model.ts";
 
-function param(
-  name: string | null,
-  type: string,
-  extra: Partial<RoutineParam> = {},
-): RoutineParam {
+function param(name: string | null, type: string, extra: Partial<RoutineParam> = {}): RoutineParam {
   return { name, mode: "in", type, default: null, ...extra };
 }
 
@@ -61,50 +57,44 @@ function memoryStorage(): MemoryStorage {
 }
 
 describe("run model", () => {
-  test(
-    "inputKind maps int, numeric, bool, date, timestamp with time zone, text and unknown",
-    () => {
-      expect(inputKind("int")).toBe("number");
-      expect(inputKind("integer")).toBe("number");
-      expect(inputKind("bigint unsigned")).toBe("number");
-      expect(inputKind("numeric")).toBe("number");
-      expect(inputKind("decimal(10,2)")).toBe("number");
-      expect(inputKind("double precision")).toBe("number");
-      expect(inputKind("bool")).toBe("boolean");
-      expect(inputKind("boolean")).toBe("boolean");
-      expect(inputKind("date")).toBe("date");
-      expect(inputKind("timestamp with time zone")).toBe("datetime");
-      expect(inputKind("datetime(6)")).toBe("datetime");
-      expect(inputKind("text")).toBe("long-text");
-      expect(inputKind("longtext")).toBe("long-text");
-      expect(inputKind("jsonb")).toBe("long-text");
-      expect(inputKind("character varying(20)")).toBe("text");
-      expect(inputKind("interval")).toBe("text");
-      expect(inputKind("integer[]")).toBe("text");
-      expect(inputKind("public.mood")).toBe("text");
-    },
-  );
+  test("inputKind maps int, numeric, bool, date, timestamp with time zone, text and unknown", () => {
+    expect(inputKind("int")).toBe("number");
+    expect(inputKind("integer")).toBe("number");
+    expect(inputKind("bigint unsigned")).toBe("number");
+    expect(inputKind("numeric")).toBe("number");
+    expect(inputKind("decimal(10,2)")).toBe("number");
+    expect(inputKind("double precision")).toBe("number");
+    expect(inputKind("bool")).toBe("boolean");
+    expect(inputKind("boolean")).toBe("boolean");
+    expect(inputKind("date")).toBe("date");
+    expect(inputKind("timestamp with time zone")).toBe("datetime");
+    expect(inputKind("datetime(6)")).toBe("datetime");
+    expect(inputKind("text")).toBe("long-text");
+    expect(inputKind("longtext")).toBe("long-text");
+    expect(inputKind("jsonb")).toBe("long-text");
+    expect(inputKind("character varying(20)")).toBe("text");
+    expect(inputKind("interval")).toBe("text");
+    expect(inputKind("integer[]")).toBe("text");
+    expect(inputKind("public.mood")).toBe("text");
+  });
 
-  test(
-    "initial draft uses default for PostgreSQL parameters with defaults and empty text elsewhere",
-    () => {
-      const pg = details([
-        param("amount", "numeric"),
-        param("total", "numeric", { mode: "out" }),
-        param("rate", "numeric", { default: "21" }),
-      ]);
-      expect(initialDraft(pg)).toEqual({
-        values: [{ kind: "value", text: "" }, { kind: "default" }],
-      });
-      expect(initialDraft(mysqlProc)).toEqual({ values: [{ kind: "value", text: "" }] });
+  test("initial draft uses default for PostgreSQL parameters with defaults and empty text elsewhere", () => {
+    const pg = details([
+      param("amount", "numeric"),
+      param("total", "numeric", { mode: "out" }),
+      param("rate", "numeric", { default: "21" }),
+    ]);
+    expect(initialDraft(pg)).toEqual({
+      values: [{ kind: "value", text: "" }, { kind: "default" }],
+    });
+    expect(initialDraft(mysqlProc)).toEqual({ values: [{ kind: "value", text: "" }] });
 
-      const edited = setValue(initialDraft(pg), 0, { kind: "null" });
-      expect(edited.values).toEqual([{ kind: "null" }, { kind: "default" }]);
-      // A remembered draft only applies while it still fits the routine.
-      expect(initialDraft(pg, edited)).toEqual(edited);
-      expect(initialDraft(pg, { values: [{ kind: "null" }] })).toEqual(initialDraft(pg));
-    },
-  );
+    const edited = setValue(initialDraft(pg), 0, { kind: "null" });
+    expect(edited.values).toEqual([{ kind: "null" }, { kind: "default" }]);
+    // A remembered draft only applies while it still fits the routine.
+    expect(initialDraft(pg, edited)).toEqual(edited);
+    expect(initialDraft(pg, { values: [{ kind: "null" }] })).toEqual(initialDraft(pg));
+  });
 
   test("validateDraft refuses default on MySQL and over-64 KB values", () => {
     expect(validateDraft(mysqlProc, { values: [{ kind: "value", text: "10.5" }] })).toBeNull();

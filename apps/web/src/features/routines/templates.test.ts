@@ -56,9 +56,7 @@ describe("definition templates", () => {
         " public.new_",
       );
       // Bind placeholders are refused, so parameters are named.
-      expect(definitionTemplate("postgres", kind, "dpilot_m5_check", "public")).not.toMatch(
-        /\$\d/,
-      );
+      expect(definitionTemplate("postgres", kind, "dpilot_m5_check", "public")).not.toMatch(/\$\d/);
     }
   });
 

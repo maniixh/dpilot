@@ -1,9 +1,9 @@
 import type { DatabaseOp, Dialect, SchemaOp, TableOp, TableRef } from "@dpilot/shared";
 import {
   databaseHref,
+  type ExplorerPath,
   editDefinitionHref,
   erdHref,
-  type ExplorerPath,
   newDefinitionHref,
   newTableHref,
   parseRoutineTab,

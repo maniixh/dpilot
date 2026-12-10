@@ -13,8 +13,8 @@ import { ErrorLine } from "../explorer/ServerOverview.tsx";
 import { Results } from "../sql/Results.tsx";
 import {
   draftKey,
-  initialDraft,
   type InputKind,
+  initialDraft,
   inputKind,
   inputParams,
   type PreviewState,
@@ -206,12 +206,7 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
       </section>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={start}
-          disabled={!canRun}
-          className={buttonClass.primary}
-        >
+        <button type="button" onClick={start} disabled={!canRun} className={buttonClass.primary}>
           Run
         </button>
         {screen.busy && (
@@ -221,9 +216,7 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
             onClick={() => void screen.cancel()}
             className={buttonClass.danger}
           >
-            {screen.phase.phase === "running" && screen.phase.cancelling
-              ? "Cancelling…"
-              : "Cancel"}
+            {screen.phase.phase === "running" && screen.phase.cancelling ? "Cancelling…" : "Cancel"}
           </button>
         )}
         <span className="text-sm text-slate">
@@ -250,9 +243,7 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
 function ParamName({ param, position }: { param: RoutineParam; position: number }) {
   return (
     <div className="flex flex-col">
-      <span className="font-mono text-sm font-medium break-all">
-        {paramLabel(param, position)}
-      </span>
+      <span className="font-mono text-sm font-medium break-all">{paramLabel(param, position)}</span>
       <span className="font-mono text-xs text-slate">
         {MODE_LABELS[param.mode]} · {param.type}
       </span>

@@ -158,7 +158,10 @@ describe("erd model", () => {
 
   test("opens in focus mode above 80 tables and disables show all above 400", () => {
     const sized = (count: number) =>
-      overview(Array.from({ length: count }, (_, i) => table(`t${i}`)), []);
+      overview(
+        Array.from({ length: count }, (_, i) => table(`t${i}`)),
+        [],
+      );
     const withViews = (count: number) =>
       overview(
         [

@@ -101,9 +101,7 @@ export function initialDraft(
 function fits(inputs: InputParam[], draft: RunDraft): boolean {
   return (
     draft.values.length === inputs.length &&
-    draft.values.every(
-      (value, i) => value.kind !== "default" || inputs[i]?.param.default !== null,
-    )
+    draft.values.every((value, i) => value.kind !== "default" || inputs[i]?.param.default !== null)
   );
 }
 

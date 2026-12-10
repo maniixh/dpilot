@@ -1928,7 +1928,7 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
               "CREATE TABLE m5_base (id INT PRIMARY KEY)",
               pg
                 ? "CREATE FUNCTION public.m5_double(x integer) RETURNS integer " +
-                  "LANGUAGE sql AS 'SELECT x * 2'"
+                    "LANGUAGE sql AS 'SELECT x * 2'"
                 : "CREATE FUNCTION m5_double(x INT) RETURNS INT DETERMINISTIC RETURN x * 2",
               "CREATE VIEW m5_v AS SELECT id, m5_double(id) AS d FROM m5_base",
               "CREATE VIEW m5_top AS SELECT id FROM m5_v",
@@ -2274,12 +2274,13 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
                 version,
                 confirmed: true,
               };
-              await expect(
-                service.definitionApply("t", SCRATCH_DB, replace),
-              ).rejects.toMatchObject({
-                code: "invalid_request",
-                message: "This changes the argument list. Create it as new, then drop the old one.",
-              });
+              await expect(service.definitionApply("t", SCRATCH_DB, replace)).rejects.toMatchObject(
+                {
+                  code: "invalid_request",
+                  message:
+                    "This changes the argument list. Create it as new, then drop the old one.",
+                },
+              );
               const overloads = await rawQuery(
                 "SELECT pg_get_function_identity_arguments(oid) AS args, prosrc AS body " +
                   "FROM pg_proc WHERE proname = 'm5_ra'",
@@ -2462,9 +2463,9 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
               const second = await read();
               expect(second.version).not.toBe(first.version);
               expect(JSON.stringify(second)).toContain(item.kind === "view" ? '"y"' : "x + 2");
-              await expect(
-                service.definitionApply("t", SCRATCH_DB, replace),
-              ).rejects.toMatchObject({ code: "stale_design" });
+              await expect(service.definitionApply("t", SCRATCH_DB, replace)).rejects.toMatchObject(
+                { code: "stale_design" },
+              );
 
               const drop = {
                 ...base,
