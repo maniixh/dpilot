@@ -9,6 +9,7 @@ import {
   buildGraph,
   canShowAll,
   expand,
+  findTable,
   highlight,
   initialMode,
   mostConnected,
@@ -255,5 +256,15 @@ describe("erd model", () => {
   test("mostConnected ranks tables by FK links, then by name", () => {
     expect(mostConnected(shop, 3)).toEqual(["public.orders", "public.customers", "public.items"]);
     expect(mostConnected(shop, 10)).toHaveLength(5);
+  });
+
+  test("findTable prefers an exact name, then any case, then a part of the name", () => {
+    const tables = [table("Orders"), table("orders"), table("order_items"), table("customers")];
+    expect(findTable(tables, "orders")?.name).toBe("orders");
+    expect(findTable(tables, "ORDERS")?.name).toBe("Orders");
+    expect(findTable(tables, "item")?.name).toBe("order_items");
+    expect(findTable(tables, "  customers ")?.name).toBe("customers");
+    expect(findTable(tables, "nothing")).toBeUndefined();
+    expect(findTable(tables, "  ")).toBeUndefined();
   });
 });

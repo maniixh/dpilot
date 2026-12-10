@@ -71,7 +71,7 @@ export const TableNode = memo(function TableNode({ id, data, selected }: NodePro
         : "";
   const place = node.table.schema === null ? "" : node.table.schema;
   const frame = node.ghost
-    ? "border border-dashed border-slate/60 bg-white/60 opacity-70"
+    ? "border border-dashed border-slate/60 bg-white/60"
     : node.table.kind === "table"
       ? "border border-ink/40 bg-white"
       : "border border-dashed border-ink/50 bg-white";
@@ -81,7 +81,7 @@ export const TableNode = memo(function TableNode({ id, data, selected }: NodePro
       style={{ width }}
       className={`rounded-md font-mono text-xs text-ink shadow-sm transition-opacity ${frame} ${
         selected ? "outline-3 outline-flag" : ""
-      } ${dimmed ? "opacity-25" : ""}`}
+      } ${dimmed ? "opacity-25" : node.ghost ? "opacity-70" : ""}`}
     >
       <Handle
         type="target"
@@ -128,9 +128,10 @@ export const TableNode = memo(function TableNode({ id, data, selected }: NodePro
           {place === "" ? "Outside this diagram" : `In ${place}, not on this diagram`}
         </div>
       )}
-      {shown.map((column, index) => {
+      {shown.map((column) => {
         const fk = fkColumns.has(column.name);
         return (
+          // The row is relative, so a column's handle sits at its own row's middle.
           <div
             key={column.name}
             style={{ height: NODE.row }}
@@ -158,7 +159,6 @@ export const TableNode = memo(function TableNode({ id, data, selected }: NodePro
                 position={Position.Right}
                 isConnectable={false}
                 className={hidden}
-                style={{ top: NODE.header + index * NODE.row + NODE.row / 2 }}
               />
             )}
           </div>

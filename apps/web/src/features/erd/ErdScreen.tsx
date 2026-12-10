@@ -19,6 +19,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useLocation } from "wouter";
 import { useOverview } from "../../api/definitions.ts";
 import { buttonClass } from "../../ui/button.ts";
+import { inputClass } from "../../ui/form.tsx";
 import { databaseHref, tableHref, viewHref } from "../explorer/paths.ts";
 import { ErrorLine, useTarget } from "../explorer/ServerOverview.tsx";
 import {
@@ -26,6 +27,7 @@ import {
   canShowAll,
   type ErdNode,
   expand,
+  findTable,
   highlight,
   initialMode,
   mostConnected,
@@ -40,6 +42,7 @@ import {
   HEADER_HANDLE,
   TableNode,
   type TableFlowNode,
+  type TableNodeData,
   TARGET_HANDLE,
 } from "./TableNode.tsx";
 
@@ -51,6 +54,8 @@ interface ErdScreenProps {
 
 const nodeTypes: NodeTypes = { table: TableNode };
 const edgeTypes: EdgeTypes = { fk: FkEdge };
+
+const NO_COLUMNS: ReadonlySet<string> = new Set();
 
 /** How many of the most connected tables focus mode offers to start from. */
 const START_CHOICES = 12;
@@ -231,9 +236,12 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
     };
   }, [graph, expanded, relayouts]);
 
+  // An export draws the plain diagram: no selection outline and no dimming.
+  const exporting = stamp !== null;
   const lit = useMemo(
-    () => (selected === null || !byId.has(selected) ? null : highlight(graph, selected)),
-    [graph, byId, selected],
+    () =>
+      exporting || selected === null || !byId.has(selected) ? null : highlight(graph, selected),
+    [graph, byId, selected, exporting],
   );
 
   const fkColumns = useMemo(() => {
@@ -246,28 +254,44 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
     return columns;
   }, [graph]);
 
+  // Each node's data, reused while its inputs are unchanged so dragging doesn't redraw every
+  // table (TableNode is memoised on its props).
+  const dataCache = useRef(new Map<string, TableNodeData>());
+  const nodeData = useMemo(() => {
+    const next = new Map<string, TableNodeData>();
+    for (const node of graph.nodes) {
+      const data: TableNodeData = {
+        node,
+        expanded: expanded.has(node.id),
+        fkColumns: fkColumns.get(node.id) ?? NO_COLUMNS,
+        dimmed: lit !== null && !lit.nodes.has(node.id),
+        onShowColumns: showColumns,
+        onShowNeighbours: showNeighbours,
+      };
+      const before = dataCache.current.get(node.id);
+      const same =
+        before !== undefined &&
+        before.node === data.node &&
+        before.expanded === data.expanded &&
+        before.fkColumns === data.fkColumns &&
+        before.dimmed === data.dimmed &&
+        before.onShowColumns === data.onShowColumns &&
+        before.onShowNeighbours === data.onShowNeighbours;
+      next.set(node.id, same ? before : data);
+    }
+    dataCache.current = next;
+    return next;
+  }, [graph, expanded, fkColumns, lit, showColumns, showNeighbours]);
+
   // Positions come from the layout and dragging; everything else is drawn from the graph.
   const shownNodes = useMemo(
     () =>
       nodes.flatMap((flowNode): TableFlowNode[] => {
-        const node = byId.get(flowNode.id);
-        if (node === undefined) return [];
-        return [
-          {
-            ...flowNode,
-            selected: flowNode.id === selected,
-            data: {
-              node,
-              expanded: expanded.has(node.id),
-              fkColumns: fkColumns.get(node.id) ?? new Set(),
-              dimmed: lit !== null && !lit.nodes.has(node.id),
-              onShowColumns: showColumns,
-              onShowNeighbours: showNeighbours,
-            },
-          },
-        ];
+        const data = nodeData.get(flowNode.id);
+        if (data === undefined) return [];
+        return [{ ...flowNode, selected: flowNode.id === selected && !exporting, data }];
       }),
-    [nodes, byId, selected, expanded, fkColumns, lit, showColumns, showNeighbours],
+    [nodes, nodeData, selected, exporting],
   );
 
   const shownEdges = useMemo((): FkFlowEdge[] => {
@@ -301,13 +325,13 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
             label: edge.label,
             self: edge.self,
             ghost: to?.ghost === true,
-            showLabel: edge.id === hoveredEdge || edge.id === selectedEdge,
-            lit: onEdge || edge.id === selectedEdge,
+            showLabel: !exporting && (edge.id === hoveredEdge || edge.id === selectedEdge),
+            lit: onEdge || (!exporting && edge.id === selectedEdge),
             dimmed: lit !== null && !onEdge,
           },
         };
       });
-  }, [graph, nodes, byId, expanded, lit, hoveredEdge, selectedEdge]);
+  }, [graph, nodes, byId, expanded, lit, hoveredEdge, selectedEdge, exporting]);
 
   function go(id: string) {
     setSelected(id);
@@ -325,11 +349,8 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
   function onSearch(event: FormEvent) {
     event.preventDefault();
     const wanted = search.trim();
-    const match =
-      tables.find((table) => table.name === wanted) ??
-      tables.find((table) => table.name.toLowerCase() === wanted.toLowerCase()) ??
-      tables.find((table) => table.name.toLowerCase().includes(wanted.toLowerCase()));
-    if (wanted === "" || match === undefined) {
+    const match = findTable(tables, wanted);
+    if (match === undefined) {
       setSearchMiss(wanted === "" ? null : `No table matches "${wanted}".`);
       return;
     }
@@ -388,8 +409,9 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
           ? await toPng(viewport, { ...options, pixelRatio: pngRatio })
           : await toSvg(viewport, options);
       download(url, exportFileName(db, schema, kind));
-    } catch {
-      setExportError("Dpilot couldn't export the diagram. Try SVG, or fewer tables.");
+    } catch (error) {
+      const reason = error instanceof Error ? ` ${error.message}` : "";
+      setExportError(`Dpilot couldn't export the diagram.${reason} Try SVG, or fewer tables.`);
     } finally {
       setStamp(null);
     }
@@ -405,21 +427,23 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <form onSubmit={onSearch} className="flex items-center gap-2">
-          <input
-            type="search"
-            aria-label="Find a table"
-            placeholder="Find a table"
-            list="erd-tables"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="w-56 rounded-md border border-ink/30 bg-white px-3 py-1.5 font-mono text-sm"
-          />
+          <div className="w-56">
+            <input
+              type="search"
+              aria-label="Find a table"
+              placeholder="Find a table"
+              list="erd-tables"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className={`${inputClass} font-mono text-sm`}
+            />
+          </div>
           <datalist id="erd-tables">
             {tables.map((table) => (
               <option key={nodeId(table.schema, table.name)} value={table.name} />
             ))}
           </datalist>
-          <button type="submit" className={`${buttonClass.secondary} !py-1.5`}>
+          <button type="submit" className={buttonClass.secondary}>
             Find
           </button>
         </form>
@@ -441,7 +465,7 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
             centreOn.current = selected;
             setVisible(expand(new Set(), overview, selected));
           }}
-          className={`${buttonClass.secondary} !py-1.5 text-sm`}
+          className={`${buttonClass.secondary} text-sm`}
         >
           Focus on selection
         </button>
@@ -450,7 +474,7 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
           disabled={visible === null || !canShowAll(overview)}
           title={canShowAll(overview) ? undefined : "Over 400 tables are too many to lay out"}
           onClick={() => setVisible(null)}
-          className={`${buttonClass.secondary} !py-1.5 text-sm`}
+          className={`${buttonClass.secondary} text-sm`}
         >
           {showAllLabel}
         </button>
@@ -458,7 +482,7 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
           type="button"
           disabled={laying || graph.nodes.length === 0}
           onClick={() => setRelayouts((count) => count + 1)}
-          className={`${buttonClass.secondary} !py-1.5 text-sm`}
+          className={`${buttonClass.secondary} text-sm`}
         >
           Re-layout
         </button>
@@ -467,7 +491,7 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
           type="button"
           disabled={frame === null || stamp !== null}
           onClick={() => void exportImage("png")}
-          className={`${buttonClass.secondary} !py-1.5 text-sm`}
+          className={`${buttonClass.secondary} text-sm`}
         >
           {pngRatio < 1 ? "Export PNG (large diagram, SVG recommended)" : "Export PNG"}
         </button>
@@ -475,7 +499,7 @@ function Diagram({ target, db, schema, overview }: DiagramProps) {
           type="button"
           disabled={frame === null || stamp !== null}
           onClick={() => void exportImage("svg")}
-          className={`${buttonClass.secondary} !py-1.5 text-sm`}
+          className={`${buttonClass.secondary} text-sm`}
         >
           Export SVG
         </button>

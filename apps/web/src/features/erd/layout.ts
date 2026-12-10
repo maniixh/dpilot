@@ -80,29 +80,47 @@ export type LayoutReply = z.infer<typeof layoutReplySchema>;
 
 export type Positions = Map<string, { x: number; y: number }>;
 
-let worker: Worker | null = null;
-let nextId = 0;
-interface Waiting {
+export interface Waiting {
   resolve: (positions: Positions) => void;
   reject: (error: Error) => void;
 }
+
+const replyIdSchema = z.object({ id: z.number() });
+
+/**
+ * Settles the layout a worker reply answers. A malformed reply still rejects its own request
+ * when it carries an id, and every waiting request when it doesn't, so no promise hangs.
+ */
+export function settle(waiting: Map<number, Waiting>, data: unknown): void {
+  const reply = layoutReplySchema.safeParse(data);
+  if (!reply.success) {
+    const id = replyIdSchema.safeParse(data);
+    const ids = id.success ? [id.data.id] : [...waiting.keys()];
+    for (const each of ids) {
+      waiting.get(each)?.reject(new Error("The layout worker sent an unexpected reply."));
+      waiting.delete(each);
+    }
+    return;
+  }
+  const request = waiting.get(reply.data.id);
+  if (request === undefined) return;
+  waiting.delete(reply.data.id);
+  if ("error" in reply.data) {
+    request.reject(new Error(reply.data.error));
+    return;
+  }
+  request.resolve(new Map(reply.data.positions.map(([id, x, y]) => [id, { x, y }])));
+}
+
+// One worker is kept for the session and reused, so ELK is parsed once; it is never terminated.
+let worker: Worker | null = null;
+let nextId = 0;
 const pending = new Map<number, Waiting>();
 
 function layoutWorker(): Worker {
   if (worker !== null) return worker;
   const created = new Worker(new URL("./layout.worker.ts", import.meta.url), { type: "module" });
-  created.onmessage = (event: MessageEvent<unknown>) => {
-    const reply = layoutReplySchema.safeParse(event.data);
-    if (!reply.success) return;
-    const waiting = pending.get(reply.data.id);
-    if (waiting === undefined) return;
-    pending.delete(reply.data.id);
-    if ("error" in reply.data) {
-      waiting.reject(new Error(reply.data.error));
-      return;
-    }
-    waiting.resolve(new Map(reply.data.positions.map(([id, x, y]) => [id, { x, y }])));
-  };
+  created.onmessage = (event: MessageEvent<unknown>) => settle(pending, event.data);
   created.onerror = () => {
     for (const waiting of pending.values()) waiting.reject(new Error("The layout worker failed."));
     pending.clear();

@@ -22,7 +22,12 @@ function reply(message: LayoutReply) {
 
 onmessage = async (event: MessageEvent<unknown>) => {
   const request = requestSchema.safeParse(event.data);
-  if (!request.success) return;
+  if (!request.success) {
+    // Answer a malformed request when its id can be read, so the caller's promise settles.
+    const id = z.object({ id: z.number() }).safeParse(event.data);
+    if (id.success) reply({ id: id.data.id, error: "The layout request was malformed." });
+    return;
+  }
   const { id, graph } = request.data;
   try {
     const laidOut = await elk.layout(graph);

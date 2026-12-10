@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { OverviewColumn, OverviewTable, SchemaOverview } from "@dpilot/shared";
 import { buildGraph } from "./erd-model.ts";
-import { elkInput, NODE, nodeSize } from "./layout.ts";
+import { elkInput, NODE, nodeSize, type Positions, settle, type Waiting } from "./layout.ts";
 
 function col(name: string, type = "integer"): OverviewColumn {
   return { name, type, nullable: false, default: null, comment: "", pk: null };
@@ -89,5 +89,30 @@ describe("diagram layout input", () => {
       [["public.small"], ["public.wide"]],
       [["public.small"], ["billing.accounts"]],
     ]);
+  });
+
+  test("settle answers the request a reply names, and never leaves one hanging", () => {
+    const outcomes: string[] = [];
+    const waiting = new Map<number, Waiting>();
+    const track = (id: number) =>
+      waiting.set(id, {
+        resolve: (positions: Positions) => outcomes.push(`${id}:${positions.get("a")?.x}`),
+        reject: (error: Error) => outcomes.push(`${id}!${error.message}`),
+      });
+    for (const id of [1, 2, 3, 4]) track(id);
+    settle(waiting, { id: 1, positions: [["a", 5, 6]] });
+    settle(waiting, { id: 2, error: "boom" });
+    // Malformed, but with an id: only that request fails.
+    settle(waiting, { id: 3, positions: "nope" });
+    expect(outcomes).toEqual([
+      "1:5",
+      "2!boom",
+      "3!The layout worker sent an unexpected reply.",
+    ]);
+    expect([...waiting.keys()]).toEqual([4]);
+    // Malformed with no id: everything waiting fails.
+    settle(waiting, "garbage");
+    expect(outcomes.at(-1)).toBe("4!The layout worker sent an unexpected reply.");
+    expect(waiting.size).toBe(0);
   });
 });

@@ -181,3 +181,18 @@ export function mostConnected(overview: SchemaOverview, n: number): string[] {
     .slice(0, n)
     .map(([id]) => id);
 }
+
+/** The search box's match: the exact name, then the name in any case, then a part of it. */
+export function findTable(
+  tables: readonly OverviewTable[],
+  query: string,
+): OverviewTable | undefined {
+  const wanted = query.trim();
+  if (wanted === "") return undefined;
+  const lower = wanted.toLowerCase();
+  return (
+    tables.find((table) => table.name === wanted) ??
+    tables.find((table) => table.name.toLowerCase() === lower) ??
+    tables.find((table) => table.name.toLowerCase().includes(lower))
+  );
+}
