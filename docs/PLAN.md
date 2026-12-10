@@ -272,13 +272,14 @@ rows; only external servers are saved. See
 | M2  | ✅ Done | Connections & explorer     | Local store, encrypted profiles, external connections, test connection, sidebar tree, server info, variables                                                         | Connect to both an instance and an external server                        |
 | M3  | ✅ Done | Data browsing & SQL editor | Paged grid, sort/filter/search, CRUD, BLOB handling, editor with autocomplete, multi-result, cancel, history, saved queries, file execution                          | Browse/edit rows and run scripts on MySQL/MariaDB/PG/SQLite               |
 | M4  | ✅ Done | Schema management          | Tables, columns (types, defaults, generated, checks, collation, comments), indexes (incl. full-text), FKs, triggers, SQL preview                                     | Full table designer for SQL engines                                       |
-| M5  | ▶ Next  | Relationships & routines   | ERD, schema print, views, procedures, functions, execution with params                                                                                               | ERD renders; routines CRUD + execute                                      |
-| M6  | Planned | Import/Export & backup     | SQL/CSV/JSON export (structure, data, full DB, routines), SQL/CSV/JSON import (streamed), backup/restore, snapshots/clone                                            | Round-trip export→import of a full DB                                     |
+| M5  | ✅ Done | Relationships & routines   | ERD, schema print, views, procedures, functions, execution with params                                                                                               | ERD renders; routines CRUD + execute                                      |
+| M6  | ▶ Next  | Import/Export & backup     | SQL/CSV/JSON export (structure, data, full DB, routines), SQL/CSV/JSON import (streamed), backup/restore, snapshots/clone                                            | Round-trip export→import of a full DB                                     |
 | M7  | Planned | Admin                      | Users & privileges, process list + kill, server status                                                                                                               | Manage users per engine                                                   |
 | M8  | Planned | MongoDB & Redis            | Document and key-value adapters + UIs                                                                                                                                | Provision, browse and edit both                                           |
 | M9  | Planned | Release                    | Cross-platform binaries (win/mac/linux), `dpilot doctor`, docs                                                                                                       | Tagged release with binaries                                              |
 
-**Progress:** M0–M4 are done and merged to `dev`. **Next up: M5 (relationships & routines).**
+**Progress:** M0–M5 are done. M0–M4 are merged to `dev`; M5 is on the `m5-relationships`
+branch. **Next up: M6 (import/export & backup).**
 
 **M3 is done** ([design](superpowers/specs/2026-11-15-m3-data-design.md)). Shipped: paged grid with
 sort/filter/search, cell edit, insert and delete, BLOB handling, and a SQL editor with schema
@@ -299,6 +300,41 @@ Anything Dpilot can't restate exactly (for example a MariaDB column with a named
 reason. MySQL triggers can't be changed in place, so an edit is a drop then a create.
 Partitioning, tablespaces and inheritance are out of scope. Triggers show no enabled/disabled
 state.
+
+**M5 is done** ([design](superpowers/specs/2026-12-05-m5-relationships-design.md)). Shipped: an
+ER diagram per MySQL/MariaDB database or PostgreSQL schema (React Flow + ELK in a worker, focus
+mode above 80 tables, PNG/SVG export); a schema print with "Print / Save as PDF" and a Markdown
+download; view screens (Data, Columns, Definition, Dependencies, materialized-view refresh with
+cancel); procedure and function screens (Details, Definition, Run); runs with parameters that
+show the exact statement and go through the M3 runner, with every result set of a MySQL `CALL`
+(Bun.SQL exposes them, so `mysql2` wasn't needed); and creating, editing and dropping views and
+routines as text through M4's preview and apply. Deviations:
+
+- Definition checks are stricter than the design's "shared splitter". A dedicated checker
+  refuses MySQL executable comments and backslash strings the server would lex differently
+  (`NO_BACKSLASH_ESCAPES`, `standard_conforming_strings=off`). The server then runs a parse
+  preflight on every engine (the statement sent with one dummy parameter, so it is parsed but
+  not run) and proceeds only when the engine reports exactly one statement. PostgreSQL also
+  applies definitions in a transaction that rolls back if more than one statement ran.
+- So the preflight can never bind and run, definition text with a bind placeholder (`?` on
+  MySQL, `$n` on PostgreSQL, outside strings and comments) is refused: PostgreSQL bodies use
+  named parameters, including SQL-standard bodies.
+- A create whose text says `OR REPLACE` is refused, so "New" can't overwrite an existing object
+  without a version check. A PostgreSQL edit that would change the argument list (and so create
+  or overwrite another overload) is rolled back with "create it as new, then drop the old one".
+- Routine list entries carry a `trigger` flag: PostgreSQL trigger functions have no Run tab and
+  no Edit/Drop in the sidebar.
+- The routines summary gained a `signature` field (the parameter list), read in one
+  whole-schema query on MySQL. MySQL/MariaDB view and routine definitions in the summary and
+  the print are the query or body only; PostgreSQL gives the full `CREATE`.
+- A MySQL routine run is refused when the runner's splitter wouldn't split the built script
+  back into the same statements (`NO_BACKSLASH_ESCAPES`).
+- PostgreSQL's diagram and print are per schema, so they sit in each schema's menu, not the
+  database menu. A new view or routine lands on the database page. Diagram positions are reset
+  by any layout change (showing views, expanding).
+- Still outstanding: the browser checks of the diagram (layout, focus mode, ghosts, exports)
+  and of the print page and its print preview on MySQL and PostgreSQL, because Docker was down
+  when they were built; and a local `biome check`, which Windows Smart App Control blocked.
 
 ## 11. Testing Strategy
 

@@ -6,9 +6,10 @@ Dpilot is a single binary. Run it, and it opens a browser tab where you can star
 containers (MySQL, MariaDB, PostgreSQL and more) and work with their schemas and data. See
 [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 
-> Status: M0–M4 complete; next up is M5 (relationships & routines). Dpilot manages
-> MySQL, MariaDB and PostgreSQL containers, browses and edits their data, runs SQL, and designs
-> schemas. Relationships, import/export and admin tools arrive in later milestones.
+> Status: M0–M5 complete; next up is M6 (import/export & backup). Dpilot manages MySQL,
+> MariaDB and PostgreSQL containers, browses and edits their data, runs SQL, designs schemas,
+> draws ER diagrams, and reads, runs and edits views and routines. Import/export and admin
+> tools arrive in later milestones.
 
 ## What you can do
 
@@ -60,6 +61,28 @@ containers (MySQL, MariaDB, PostgreSQL and more) and work with their schemas and
   a statement fails, you see which ran, which failed and which didn't, and can open the rest in
   the SQL editor. If someone changes the table while you edit, Dpilot refuses to apply over it
   and offers to reload. Unsaved changes ask before you leave.
+- See how a MySQL/MariaDB database or a PostgreSQL schema fits together in an ER diagram, from
+  "Diagram" in its sidebar menu or on the database page. Tables are laid out automatically, with
+  key markers and an edge from each foreign key column. Pan, zoom, drag and search; click a
+  table to highlight its neighbours, and double-click to open it. Views show on request, and
+  tables in another schema appear as faded placeholders. Large databases open in focus mode:
+  pick a table, then expand outward. Export the diagram as PNG or SVG.
+- Print a database or schema from "Print schema": a read-only document with every table
+  (columns, keys, indexes, references in and out, comments), then views with their definitions
+  and routines with their signatures, return types and comments. Tick "Include routine bodies"
+  to add the bodies. Print it or save it as PDF from the browser, or download it as Markdown.
+- Open a view on its own screen with Data, Columns, Definition and, where the engine reports
+  it, Dependencies (what it uses and what uses it). Refresh a PostgreSQL materialized view,
+  concurrently when it has a unique index and is populated. A refresh can be cancelled.
+- Open a procedure or function to see its parameters, return type, language, security and
+  comment, and its definition. PostgreSQL overloads are separate entries.
+- Run a procedure or function with your own values: one input per parameter, with a NULL
+  toggle, and "Use default" for PostgreSQL parameters that have one. Dpilot shows the exact
+  statement first, then runs it like the SQL editor: a grid per result set, OUT values last,
+  cancel and history.
+- Create, edit and drop views, procedures and functions as source text. New ones start from a
+  template for the engine, and every change goes through the same preview and apply as table
+  changes.
 
 A connection marked read-only makes Dpilot refuse statements that change data. This is a guard
 rail, not a security boundary. For real protection, connect with a database user that only has
@@ -93,6 +116,35 @@ rail, not a security boundary. For real protection, connect with a database user
 - Limits: 1,000 columns per table, 64 indexes, foreign keys and checks each, 64 KB per
   expression or trigger body, and identifiers up to 64 characters (MySQL) or 63 bytes
   (PostgreSQL).
+
+### Relationships and routines: limits and caveats
+
+- The diagram and the print read a whole database or schema at once, up to 2,000 tables and
+  50,000 columns; beyond that they say so. The diagram opens in focus mode above 80 tables,
+  "Show all" works up to 400 tables, and a table shows 30 columns before "+N more". Diagram
+  positions aren't saved.
+- The print shows MySQL/MariaDB view and routine definitions as the server reports them: the
+  query or body only, not the full `CREATE` statement. PostgreSQL gives the full statement. The
+  diagram isn't part of the print; export it instead.
+- A read-only connection allows no creating, editing, dropping or materialized-view refresh.
+  Procedures don't run there, because a procedure can commit or run DDL. Functions run inside
+  a read-only transaction that is rolled back.
+- A definition is at most 1 MB and must be exactly one statement. Write MySQL bodies as
+  `BEGIN … END` without `DELIMITER`. Bind placeholders are refused (`?` on MySQL, `$1` on
+  PostgreSQL), so PostgreSQL bodies refer to parameters by name. The server also checks that
+  the text parses as one statement before it runs anything.
+- PostgreSQL names must be qualified with the open schema (`<schema>.<name>`). On MySQL a
+  qualified name must name the open database.
+- "New" only creates: text with `OR REPLACE` is refused, so it can't overwrite an existing
+  object. An edit keeps the same object. To rename one, or to change a PostgreSQL routine's
+  argument list, create the new one, then drop the old one.
+- Editing a MySQL routine drops and recreates it, so grants on it are lost and a failed create
+  leaves it dropped. Editing a PostgreSQL materialized view recreates it in one transaction; its
+  indexes must be recreated and its data is computed again. Drops never cascade.
+- Run values are at most 64 KB each, with up to 100 parameters. Results use the SQL editor's
+  caps (10,000 rows; the first and last 50 outcomes). Trigger functions can't be run.
+- Not covered: MySQL events, PostgreSQL aggregates, sequences, domains, types and extensions,
+  debugging routines, and routine privileges.
 
 Saved connections live in `~/.dpilot/dpilot.db`. Their passwords are encrypted with a key in
 `~/.dpilot/key`. Both files are readable by your user only (on Windows, through your user
