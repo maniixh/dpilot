@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { useObjects, useSchemas } from "../../api/explorer.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { OBJECT_GROUPS, objectEntries } from "./object-entries.ts";
-import { editorHref, erdHref, targetHref } from "./paths.ts";
+import { editorHref, erdHref, printHref, targetHref } from "./paths.ts";
 import { ErrorLine, OverviewHeader, useTarget } from "./ServerOverview.tsx";
 
 const GROUP_HEADING =
@@ -26,9 +26,14 @@ export function DatabaseOverview({ target, db }: { target: string; db: string })
             Open SQL editor
           </Link>
           {summary !== undefined && summary.engine !== "postgres" && (
-            <Link href={erdHref(target, db, null)} className={buttonClass.secondary}>
-              Diagram
-            </Link>
+            <>
+              <Link href={erdHref(target, db, null)} className={buttonClass.secondary}>
+                Diagram
+              </Link>
+              <Link href={printHref(target, db, null)} className={buttonClass.secondary}>
+                Print schema
+              </Link>
+            </>
           )}
         </div>
       </OverviewHeader>
@@ -73,6 +78,9 @@ function Schemas({ target, db }: { target: string; db: string }) {
             </h2>
             <Link href={erdHref(target, db, schema.name)} className={buttonClass.quiet}>
               Diagram
+            </Link>
+            <Link href={printHref(target, db, schema.name)} className={buttonClass.quiet}>
+              Print schema
             </Link>
           </div>
           <Objects target={target} db={db} schema={schema.name} />

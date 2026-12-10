@@ -14,6 +14,7 @@ import { Sidebar } from "./features/explorer/Sidebar.tsx";
 import { HomeScreen } from "./features/instances/HomeScreen.tsx";
 import { InstanceScreen } from "./features/instances/InstanceScreen.tsx";
 import { NewInstanceScreen } from "./features/instances/NewInstanceScreen.tsx";
+import { SchemaPrint } from "./features/print/SchemaPrint.tsx";
 import { RoutineScreen } from "./features/routines/RoutineScreen.tsx";
 import { ViewScreen } from "./features/routines/ViewScreen.tsx";
 import { CreateTableScreen } from "./features/schema/CreateTableScreen.tsx";
@@ -70,7 +71,7 @@ export function App() {
 
   return (
     <div className={`mx-auto flex min-h-dvh flex-col px-6 py-8 sm:px-10 ${width}`}>
-      <header className="mb-16 flex items-center gap-3">
+      <header data-print-hide className="mb-16 flex items-center gap-3">
         <Link href="/" className="flex items-center gap-3">
           <span aria-hidden className="size-4 rotate-45 bg-flag" />
           <span className="text-xl font-semibold tracking-tight">dpilot</span>
@@ -208,6 +209,15 @@ function ExplorerScreen() {
           />
         </Suspense>
       );
+    case "print":
+      return (
+        <SchemaPrint
+          key={JSON.stringify([path.target, path.db, path.schema])}
+          target={path.target}
+          db={path.db}
+          schema={path.schema}
+        />
+      );
     case "editor":
       return (
         <Suspense fallback={<p className="text-slate">Loading…</p>}>
@@ -227,13 +237,16 @@ function NotFound() {
   );
 }
 
-/** The sidebar sits beside the content on wide screens and in a disclosure on narrow ones. */
+/**
+ * The sidebar sits beside the content on wide screens and in a disclosure on narrow ones.
+ * Chrome marked `data-print-hide` is left off paper by the schema print's stylesheet.
+ */
 function AppLayout({ children }: { children: ReactNode }) {
   const wide = useMediaQuery("(min-width: 768px)");
   if (!wide) {
     return (
       <div className="flex flex-col gap-10">
-        <details className="border-y border-rule py-3">
+        <details data-print-hide className="border-y border-rule py-3">
           <summary className="cursor-pointer font-medium">Browse</summary>
           <div className="pt-4">
             <Sidebar />
@@ -245,7 +258,10 @@ function AppLayout({ children }: { children: ReactNode }) {
   }
   return (
     <div className="flex items-start gap-10">
-      <aside className="sticky top-8 max-h-[calc(100dvh-4rem)] w-72 shrink-0 overflow-y-auto pr-2">
+      <aside
+        data-print-hide
+        className="sticky top-8 max-h-[calc(100dvh-4rem)] w-72 shrink-0 overflow-y-auto pr-2"
+      >
         <Sidebar />
       </aside>
       <div className="min-w-0 flex-1">{children}</div>

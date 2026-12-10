@@ -10,6 +10,7 @@ import {
   parseRoutineTab,
   parseTableTab,
   parseViewTab,
+  printHref,
   routineHref,
   tableHref,
   targetHref,
@@ -222,6 +223,25 @@ describe("explorer paths", () => {
     expect(parseExplorerPath("/c/s.app/db/shop/table/erd")).toMatchObject({ kind: "table" });
     expect(parseExplorerPath("/c/s.app/db/shop/schema/erd")).toBeNull();
     expect(parseExplorerPath("/c/s.app/db/%E0%A4%A/erd")).toBeNull();
+  });
+
+  test("printHref round-trips with and without a schema", () => {
+    expect(printHref("s.app", "shop", null)).toBe("/c/s.app/db/shop/print");
+    expect(printHref("s.app", "shop", "public")).toBe("/c/s.app/db/shop/schema/public/print");
+    for (const db of ["a/b", "100%", "my db"]) {
+      for (const schema of [null, "a/b", "it's"]) {
+        expect(parseExplorerPath(printHref("s.app", db, schema))).toEqual({
+          kind: "print",
+          target: "s.app",
+          db,
+          schema,
+        });
+      }
+    }
+    // A table named "print" is still a table.
+    expect(parseExplorerPath("/c/s.app/db/shop/table/print")).toMatchObject({ kind: "table" });
+    expect(parseExplorerPath("/c/s.app/db/shop/schema/print")).toBeNull();
+    expect(parseExplorerPath("/c/s.app/db/%E0%A4%A/print")).toBeNull();
   });
 
   test("other shapes and broken escapes are not explorer paths", () => {

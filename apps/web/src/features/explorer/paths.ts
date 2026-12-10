@@ -141,6 +141,11 @@ export function erdHref(target: string, db: string, schema: string | null): stri
   return `${scopeHref(target, db, schema)}/erd`;
 }
 
+/** The printable schema document of a MySQL database or a PostgreSQL schema. */
+export function printHref(target: string, db: string, schema: string | null): string {
+  return `${scopeHref(target, db, schema)}/print`;
+}
+
 export type ExplorerPath =
   | { kind: "target"; target: string }
   | { kind: "database"; target: string; db: string }
@@ -149,6 +154,7 @@ export type ExplorerPath =
   | { kind: "routine"; target: string; db: string; ref: RoutineRef }
   | { kind: "new-table"; target: string; db: string; schema: string | null }
   | { kind: "erd"; target: string; db: string; schema: string | null }
+  | { kind: "print"; target: string; db: string; schema: string | null }
   | {
       kind: "definition-new";
       target: string;
@@ -177,6 +183,7 @@ const VIEW_PATH = new RegExp(String.raw`${SCOPE}\/view\/([^/]+)\/?$`);
 const ROUTINE_PATH = new RegExp(String.raw`${SCOPE}\/routine\/([^/]+)\/([^/]+)\/?$`);
 const NEW_DEFINITION_PATH = new RegExp(String.raw`${SCOPE}\/definition\/new\/([^/]+)\/?$`);
 const ERD_PATH = new RegExp(String.raw`${SCOPE}\/erd\/?$`);
+const PRINT_PATH = new RegExp(String.raw`${SCOPE}\/print\/?$`);
 const EDIT_DEFINITION_PATH = new RegExp(
   String.raw`${SCOPE}\/definition\/edit\/([^/]+)\/([^/]+)\/?$`,
 );
@@ -206,7 +213,7 @@ function isDefinitionKind(value: string): value is DefinitionKind {
   return DEFINITION_KINDS.some((kind) => kind === value);
 }
 
-/** Paths under a database that can be scoped to a schema: definitions and the diagram. */
+/** Paths under a database that can be scoped to a schema: definitions, diagram and print. */
 function parseScopedPath(rawPath: string, search: URLSearchParams): ExplorerPath | null {
   const args = search.get("args");
   const view = VIEW_PATH.exec(rawPath);
@@ -233,6 +240,12 @@ function parseScopedPath(rawPath: string, search: URLSearchParams): ExplorerPath
     const [target, db, schema] = decodeGroups(erd) ?? [];
     if (target == null || db == null) return null;
     return { kind: "erd", target, db, schema: schema ?? null };
+  }
+  const print = PRINT_PATH.exec(rawPath);
+  if (print !== null) {
+    const [target, db, schema] = decodeGroups(print) ?? [];
+    if (target == null || db == null) return null;
+    return { kind: "print", target, db, schema: schema ?? null };
   }
   const edited = EDIT_DEFINITION_PATH.exec(rawPath);
   if (edited !== null) {

@@ -42,6 +42,7 @@ import {
   erdHref,
   newDefinitionHref,
   newTableHref,
+  printHref,
   targetHref,
 } from "./paths.ts";
 import type { RowMenuItem } from "./RowMenu.tsx";
@@ -325,14 +326,21 @@ function newDefinitionItems(
   }));
 }
 
-function diagramItem(target: string, db: string, schema: string | null): RowMenuItem {
-  return {
-    label: "Diagram",
-    render: (close) => <GoTo href={erdHref(target, db, schema)} onDone={close} />,
-  };
+/** "Diagram" and "Print schema": read-only, so they're offered on read-only connections too. */
+function documentItems(target: string, db: string, schema: string | null): RowMenuItem[] {
+  return [
+    {
+      label: "Diagram",
+      render: (close) => <GoTo href={erdHref(target, db, schema)} onDone={close} />,
+    },
+    {
+      label: "Print schema",
+      render: (close) => <GoTo href={printHref(target, db, schema)} onDone={close} />,
+    },
+  ];
 }
 
-/** MySQL's diagram is per database; PostgreSQL's is per schema, in the schema menu. */
+/** MySQL's diagram and print are per database; PostgreSQL's are per schema, in its menu. */
 function databaseMenu(
   target: string,
   engine: EngineId,
@@ -345,7 +353,7 @@ function databaseMenu(
     <DatabaseOpFlow target={target} dialect={dialect} db={db} action={action} onClose={close} />
   );
   const items: RowMenuItem[] = [];
-  if (dialect === "mysql") items.push(diagramItem(target, db, null));
+  if (dialect === "mysql") items.push(...documentItems(target, db, null));
   if (!editable) return items.length === 0 ? undefined : { subject: db, items };
   if (dialect === "mysql") {
     items.push({
@@ -459,12 +467,12 @@ function schemaMenu(
   const flow = (action: SchemaAction) => (close: () => void) => (
     <SchemaOpFlow target={target} db={db} schema={schema} action={action} onClose={close} />
   );
-  const diagram = diagramItem(target, db, schema);
-  if (readOnly) return { subject: schema, items: [diagram] };
+  const documents = documentItems(target, db, schema);
+  if (readOnly) return { subject: schema, items: documents };
   return {
     subject: schema,
     items: [
-      diagram,
+      ...documents,
       {
         label: "New table",
         render: (close: () => void) => (
