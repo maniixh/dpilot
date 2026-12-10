@@ -279,7 +279,9 @@ rows; only external servers are saved. See
 | M9  | Planned | Release                    | Cross-platform binaries (win/mac/linux), `dpilot doctor`, docs                                                                                                       | Tagged release with binaries                                              |
 
 **Progress:** M0–M5 are done. M0–M4 are merged to `dev`; M5 is on the `m5-relationships`
-branch. **Next up: M6 (import/export & backup).**
+branch. M5's browser checks (ER diagram, print preview), its final integration test run and a
+Biome lint run are still pending on the development machine. **Next up: M6 (import/export &
+backup).**
 
 **M3 is done** ([design](superpowers/specs/2026-11-15-m3-data-design.md)). Shipped: paged grid with
 sort/filter/search, cell edit, insert and delete, BLOB handling, and a SQL editor with schema
@@ -332,9 +334,13 @@ routines as text through M4's preview and apply. Deviations:
 - PostgreSQL's diagram and print are per schema, so they sit in each schema's menu, not the
   database menu. A new view or routine lands on the database page. Diagram positions are reset
   by any layout change (showing views, expanding).
+- PostgreSQL partitions are left out of the diagram, the print and the sidebar; they are
+  reached through their partitioned parent, and the foreign keys PostgreSQL clones onto
+  partitions aren't drawn.
 - Still outstanding: the browser checks of the diagram (layout, focus mode, ghosts, exports)
   and of the print page and its print preview on MySQL and PostgreSQL, because Docker was down
-  when they were built; and a local `biome check`, which Windows Smart App Control blocked.
+  when they were built; the final integration test run, for the same reason; and a local
+  `biome check`, which Windows Smart App Control blocked.
 
 ## 11. Testing Strategy
 

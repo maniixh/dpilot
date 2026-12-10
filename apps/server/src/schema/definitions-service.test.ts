@@ -230,13 +230,12 @@ function useMysql(backslashEscapes = true): void {
   literal = { dialect: "mysql", backslashEscapes };
 }
 
-const runOf = (routine: RoutineRef, values: RoutineRunRequest["values"]): RoutineRunRequest => ({
-  routine,
-  values,
-  runId: RUN_ID,
-  tab: TAB,
-  maxRows: 500,
-});
+/** A run request; `statements` are the ones the form showed. */
+const runOf = (
+  routine: RoutineRef,
+  values: RoutineRunRequest["values"],
+  statements: string[],
+): RoutineRunRequest => ({ routine, values, runId: RUN_ID, tab: TAB, maxRows: 500, statements });
 
 describe("routine statement and run", () => {
   test("routine statement and run use identical text", async () => {
@@ -246,7 +245,7 @@ describe("routine statement and run", () => {
     const values = [{ kind: "value" as const, text: "5" }];
     const { statements } = await service.routineStatement("c.1", "app", { routine: ref, values });
     expect(statements).toEqual([`SELECT "public"."price"('5'::integer) AS result`]);
-    const run = await service.routineRun("c.1", "app", runOf(ref, values));
+    const run = await service.routineRun("c.1", "app", runOf(ref, values, statements));
     expect(run.runId).toBe(RUN_ID);
     expect(requests).toEqual([
       {
@@ -275,9 +274,57 @@ describe("routine statement and run", () => {
       "CALL `app`.`bump`('1', @dpilot_out_1)",
       "SELECT @dpilot_out_1 AS `c`",
     ]);
-    await service.routineRun("c.1", "app", runOf(mysqlRef, both));
+    await service.routineRun("c.1", "app", runOf(mysqlRef, both, built.statements));
     expect(requests.at(-1)?.sql).toBe(built.statements.join(";\n"));
     expect(session.executed).toEqual(built.statements);
+  });
+
+  test("refuses a run whose statements differ from the ones shown, running nothing", async () => {
+    routines = [pgPrice()];
+    identities = ["qty integer"];
+    const ref = { schema: "public", kind: "function" as const, name: "price", args: "qty integer" };
+    const values = [{ kind: "value" as const, text: "5" }];
+    // The routine was replaced after the preview: its parameter is now numeric.
+    const shown = [`SELECT "public"."price"('5'::integer) AS result`];
+    routines = [
+      routineOf(ref, { params: [{ name: "qty", mode: "in", type: "numeric", default: null }] }),
+    ];
+    const run = runOf(ref, values, shown);
+    const failure = await service.routineRun("c.1", "app", run).catch((e) => e);
+    expect(failure).toBeInstanceOf(SchemaError);
+    expect(failure.code).toBe("stale_design");
+    expect(failure.message).toBe(
+      "This routine changed since the statement was shown. Review it and run again.",
+    );
+    expect(requests).toEqual([]);
+    expect(session.executed).toEqual([]);
+  });
+
+  test("a run that can write drops the database's overview and summary", async () => {
+    const proc = { schema: "public", kind: "procedure" as const, name: "touch", args: "" };
+    const fn = { schema: "public", kind: "function" as const, name: "one", args: "" };
+    routines = [routineOf(proc), routineOf(fn, { returns: "integer" })];
+    identities = [""];
+    await service.routineRun("c.1", "app", runOf(proc, [], ['CALL "public"."touch"()']));
+    expect(invalidated).toEqual(["c.1/app"]);
+    const select = ['SELECT "public"."one"() AS result'];
+    await service.routineRun("c.1", "app", runOf(fn, [], select));
+    expect(invalidated).toEqual(["c.1/app", "c.1/app"]);
+    // A cached overview is read again after the run.
+    await service.overview("c.1", "app", "public");
+    await service.routineRun("c.1", "app", runOf(proc, [], ['CALL "public"."touch"()']));
+    await service.overview("c.1", "app", "public");
+    expect(overviewReads).toEqual(["app/public", "app/public"]);
+
+    // A function on a read-only connection runs rolled back, so nothing is dropped.
+    readOnly = true;
+    invalidated = [];
+    await service.routineRun("c.1", "app", runOf(fn, [], select));
+    expect(invalidated).toEqual([]);
+    // Nor when the run is refused.
+    readOnly = false;
+    await service.routineRun("c.1", "app", runOf(fn, [], ["SELECT 2"])).catch(() => null);
+    expect(invalidated).toEqual([]);
   });
 
   test("uses the catalog's identity arguments and refuses an unknown overload", async () => {
@@ -302,7 +349,8 @@ describe("routine statement and run", () => {
     const ref = { schema: "public", kind: "function" as const, name: "audit", args: "" };
     routines = [routineOf(ref, { returns: "trigger", trigger: true })];
     identities = [""];
-    const failure = await service.routineRun("c.1", "app", runOf(ref, [])).catch((e) => e);
+    const run = runOf(ref, [], ['SELECT "public"."audit"() AS result']);
+    const failure = await service.routineRun("c.1", "app", run).catch((e) => e);
     expect(failure).toBeInstanceOf(SchemaError);
     expect(failure.code).toBe("invalid_request");
     await expect(
@@ -319,7 +367,8 @@ describe("routine statement and run", () => {
       { kind: "value" as const, text: "1" },
       { kind: "value" as const, text: "\\'; DROP TABLE t; -- " },
     ];
-    await expect(service.routineRun("c.1", "app", runOf(ref, values))).rejects.toMatchObject({
+    const run = runOf(ref, values, ["CALL `app`.`bump`('1', @dpilot_out_1)"]);
+    await expect(service.routineRun("c.1", "app", run)).rejects.toMatchObject({
       code: "invalid_request",
     });
     await expect(
@@ -380,14 +429,23 @@ describe("read-only connections", () => {
       { kind: "value" as const, text: "1" },
       { kind: "value" as const, text: "2" },
     ];
-    const refused = await service.routineRun("c.1", "app", runOf(proc, values)).catch((e) => e);
+    const procRun = runOf(proc, values, [
+      "SET @dpilot_out_1 = '2'",
+      "CALL `app`.`bump`('1', @dpilot_out_1)",
+      "SELECT @dpilot_out_1 AS `c`",
+    ]);
+    const refused = await service.routineRun("c.1", "app", procRun).catch((e) => e);
     expect(refused).toBeInstanceOf(DataError);
     expect(refused.code).toBe("read_only");
     expect(requests).toEqual([]);
 
     const fnRef = { schema: null, kind: "function" as const, name: "one", args: null };
     routines = [routineOf(fnRef, { returns: "int" })];
-    const run = await service.routineRun("c.1", "app", runOf(fnRef, []));
+    const run = await service.routineRun(
+      "c.1",
+      "app",
+      runOf(fnRef, [], ["SELECT `app`.`one`() AS `result`"]),
+    );
     expect(run.stopped).toBeNull();
     expect(session.executed).toEqual([
       "START TRANSACTION READ ONLY",
@@ -538,6 +596,8 @@ describe("definition preview and apply", () => {
 
   test("a PostgreSQL routine drop names the catalog overload and refuses null args", async () => {
     identities = ["qty integer", "qty integer, note text"];
+    const ref = { schema: "public", kind: "function" as const, name: "price" };
+    routines = identities.map((args) => routineOf({ ...ref, args }));
     const drop = {
       op: "drop" as const,
       kind: "function" as const,
@@ -560,6 +620,44 @@ describe("definition preview and apply", () => {
       service.definitionApply("c.1", "app", { ...drop, args: "integer); DROP TABLE t; --" }),
     ).rejects.toMatchObject({ code: "not_found" });
     expect(applied).toHaveLength(1);
+  });
+
+  test("refuses replacing or dropping a trigger function Dpilot manages", async () => {
+    const ref = { schema: "public", kind: "function" as const, name: "dpilot_trg_x", args: "" };
+    routines = [routineOf(ref, { returns: "trigger", trigger: true, managedTrigger: true })];
+    identities = [""];
+    const replace = {
+      op: "replace" as const,
+      kind: "function" as const,
+      schema: "public",
+      name: "dpilot_trg_x",
+      args: "",
+      text:
+        "CREATE OR REPLACE FUNCTION public.dpilot_trg_x() RETURNS trigger " +
+        "LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$",
+      version: "v1",
+      confirmed: true,
+    };
+    const drop = { ...replace, op: "drop" as const, text: null, version: null };
+    const message =
+      "Dpilot manages this function for a trigger. Change it from the table's Triggers tab.";
+    for (const request of [replace, drop]) {
+      await expect(service.definitionPreview("c.1", "app", request)).rejects.toMatchObject({
+        code: "invalid_request",
+        message,
+      });
+      await expect(service.definitionApply("c.1", "app", request)).rejects.toMatchObject({
+        code: "invalid_request",
+        message,
+      });
+    }
+    expect(applied).toEqual([]);
+
+    // A trigger function Dpilot doesn't manage can still be dropped here.
+    routines = [routineOf(ref, { returns: "trigger", trigger: true })];
+    expect(await service.definitionApply("c.1", "app", drop)).toEqual({
+      applied: ['DROP FUNCTION "public"."dpilot_trg_x"()'],
+    });
   });
 
   test("checks the definition with the session's literal mode", async () => {

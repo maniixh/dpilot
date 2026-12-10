@@ -1813,6 +1813,46 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
         }
       });
 
+      if (pg) {
+        test("the overview shows a partitioned table once, with one foreign key", async () => {
+          const adapter = schemaAdapter();
+          const explorer = adapterFor(config());
+          try {
+            await raw(
+              "CREATE TABLE public.m5_orders (id integer PRIMARY KEY) PARTITION BY RANGE (id)",
+              "CREATE TABLE public.m5_orders_1 PARTITION OF public.m5_orders " +
+                "FOR VALUES FROM (0) TO (100)",
+              "CREATE TABLE public.m5_orders_2 PARTITION OF public.m5_orders " +
+                "FOR VALUES FROM (100) TO (200)",
+              "CREATE TABLE public.m5_lines (id integer PRIMARY KEY, " +
+                "order_id integer REFERENCES public.m5_orders (id))",
+            );
+            const overview = await adapter.overview(SCRATCH_DB, "public");
+            const names = overview.tables
+              .map((table) => table.name)
+              .filter((name) => name.startsWith("m5_orders") || name === "m5_lines");
+            expect(names).toEqual(["m5_lines", "m5_orders"]);
+            const keys = overview.foreignKeys.filter(
+              (key) => key.table === "m5_lines" || key.table.startsWith("m5_orders"),
+            );
+            expect(keys.map((key) => [key.table, key.refTable])).toEqual([
+              ["m5_lines", "m5_orders"],
+            ]);
+            const objects = await explorer.objects(SCRATCH_DB, "public");
+            expect(objects.tables.filter((name) => name.startsWith("m5_orders"))).toEqual([
+              "m5_orders",
+            ]);
+          } finally {
+            await raw(
+              "DROP TABLE IF EXISTS public.m5_lines",
+              "DROP TABLE IF EXISTS public.m5_orders",
+            );
+            await adapter.close();
+            await explorer.close();
+          }
+        });
+      }
+
       describe("routines and views", () => {
         const mariadb = fixture.engine === "mariadb";
         const intType = pg ? "integer" : mariadb ? "int(11)" : "int";
@@ -2143,13 +2183,24 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           }
         };
         const value = (text: string): RoutineValue => ({ kind: "value", text });
-        const runOf = (routineRef: RoutineRef, values: RoutineValue[]) => ({
+        const runOf = (routineRef: RoutineRef, values: RoutineValue[], statements: string[]) => ({
           routine: routineRef,
           values,
           runId: crypto.randomUUID(),
           tab: crypto.randomUUID(),
           maxRows: 100,
+          statements,
         });
+        /** Runs the routine with the statements its preview shows, as the form does. */
+        const runRoutine = async (
+          service: DefinitionsService,
+          routineRef: RoutineRef,
+          values: RoutineValue[],
+        ) => {
+          const request = { routine: routineRef, values };
+          const { statements } = await service.routineStatement("t", SCRATCH_DB, request);
+          return service.routineRun("t", SCRATCH_DB, runOf(routineRef, values, statements));
+        };
         /** The first cell of the last result set. */
         const cellOf = (run: QueryRun) => {
           const rows = run.outcomes.filter((outcome) => outcome.kind === "rows").at(-1);
@@ -2175,10 +2226,33 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
               ];
               for (const [args, values, expected] of cases) {
                 const ref = routine("function", "m5_ov", args);
-                const run = await service.routineRun("t", SCRATCH_DB, runOf(ref, values));
+                const run = await runRoutine(service, ref, values);
                 expect(run.stopped).toBeNull();
                 expect(cellOf(run)).toBe(expected);
               }
+            });
+          });
+
+          test("refuses a run when the routine changed since the statement was shown", async () => {
+            await raw(
+              "CREATE FUNCTION public.m5_chg(q integer) RETURNS text " +
+                "LANGUAGE sql AS $$SELECT 'old'$$",
+            );
+            await withDefinitions(false, async (service) => {
+              const ref = routine("function", "m5_chg", null);
+              const values = [value("5")];
+              const shown = await service.routineStatement("t", SCRATCH_DB, {
+                routine: ref,
+                values,
+              });
+              await raw(
+                "DROP FUNCTION public.m5_chg(integer)",
+                "CREATE FUNCTION public.m5_chg(q bigint) RETURNS text " +
+                  "LANGUAGE sql AS $$SELECT 'new'$$",
+              );
+              await expect(
+                service.routineRun("t", SCRATCH_DB, runOf(ref, values, shown.statements)),
+              ).rejects.toMatchObject({ code: "stale_design" });
             });
           });
 
@@ -2249,7 +2323,7 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           const echo = () =>
             withDefinitions(false, async (service) => {
               const ref = routine("function", "m5_echo", pg ? "t text" : null);
-              const run = await service.routineRun("t", SCRATCH_DB, runOf(ref, [value(text)]));
+              const run = await runRoutine(service, ref, [value(text)]);
               expect(run.stopped).toBeNull();
               expect(cellOf(run)).toBe(text);
             });
@@ -2288,11 +2362,11 @@ describe.skipIf(process.env.DPILOT_INTEGRATION !== "1")("explorer adapters", () 
           );
           await withDefinitions(true, async (service) => {
             const write = routine("function", "m5_write");
-            const run = await service.routineRun("t", SCRATCH_DB, runOf(write, []));
+            const run = await runRoutine(service, write, []);
             expect(run.stopped).toBe("error");
             expect(run.outcomes.some((outcome) => outcome.kind === "error")).toBe(true);
             await expect(
-              service.routineRun("t", SCRATCH_DB, runOf(routine("procedure", "m5_wproc"), [])),
+              runRoutine(service, routine("procedure", "m5_wproc"), []),
             ).rejects.toMatchObject({ code: "read_only" });
           });
           const [count] = await rawQuery("SELECT COUNT(*) AS n FROM m5_log");

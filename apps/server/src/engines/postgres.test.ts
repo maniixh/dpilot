@@ -90,6 +90,9 @@ test("groups tables, views and routines in a schema", async () => {
   });
   const text = sql.calls.find((call) => /pg_proc/.test(call.text))?.text ?? "";
   expect(text).toContain("p.prorettype = 'trigger'::regtype");
+  // Partitions are reached through their parent, as in the overview.
+  const relations = sql.calls.find((call) => /pg_class/.test(call.text))?.text ?? "";
+  expect(relations).toContain("NOT c.relispartition");
   for (const call of sql.calls) expect(call.params).toEqual(["sales"]);
 });
 

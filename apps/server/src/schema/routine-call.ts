@@ -99,10 +99,9 @@ function buildPostgres(details: RoutineDetails, values: RoutineValue[], ctx: Rou
       named = true;
       continue;
     }
-    const written = castValue(param, value);
-    args.push(
-      param.mode === "variadic" && !named ? `VARIADIC ${written}` : withName(param, written, named),
-    );
+    // The array goes to the variadic parameter as a whole, with or without its name.
+    const written = withName(param, castValue(param, value), named);
+    args.push(param.mode === "variadic" ? `VARIADIC ${written}` : written);
   }
 
   const name = routineName(details);

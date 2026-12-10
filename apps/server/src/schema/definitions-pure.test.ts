@@ -223,10 +223,23 @@ END`;
     ).toBe("Upper");
   });
 
-  test("MySQL compares names case-insensitively when editing", () => {
-    expect(check("CREATE VIEW V AS SELECT 1", "mysql", "view", { same: { name: "v" } }).name).toBe(
-      "V",
+  test("MySQL compares routine names case-insensitively when editing", () => {
+    const text = "CREATE PROCEDURE P() SELECT 1";
+    expect(check(text, "mysql", "procedure", { same: { name: "p" } }).name).toBe("P");
+    const fn = "CREATE FUNCTION F() RETURNS INT RETURN 1";
+    expect(check(fn, "mysql", "function", { same: { name: "f" } }).name).toBe("F");
+  });
+
+  test("MySQL compares view names exactly when editing", () => {
+    // With lower_case_table_names=0, `orders` is a different view from `Orders`.
+    rejects(
+      () => check("CREATE VIEW orders AS SELECT 1", "mysql", "view", { same: { name: "Orders" } }),
+      /Create it as new, then drop the old one/,
     );
+    const same = check("CREATE VIEW Orders AS SELECT 1", "mysql", "view", {
+      same: { name: "Orders" },
+    });
+    expect(same.name).toBe("Orders");
   });
 
   test("leading comments before CREATE are dropped from the body", () => {
@@ -262,7 +275,8 @@ describe("checkDefinition rejects", () => {
       "CREATE FUNCTION public.f(begin atomic) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; DROP TABLE t",
       "CREATE FUNCTION public.f(while int) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$; DROP TABLE t; SELECT 1 AS end",
     ];
-    for (const text of postgres) rejects(() => check(text, "postgres", "function"), /one statement/);
+    for (const text of postgres)
+      rejects(() => check(text, "postgres", "function"), /one statement/);
   });
 
   test("a second statement hidden behind CASE expressions, handlers or nested ATOMIC", () => {

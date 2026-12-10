@@ -147,7 +147,11 @@ describe("buildRoutineCall on PostgreSQL", () => {
 
   test("casts catalog-shaped qualified and quoted types as written", () => {
     const cast = (type: string) =>
-      buildRoutineCall(details("function", "f", [param("a", "in", type)], "s"), [value("1")], PG)[0];
+      buildRoutineCall(
+        details("function", "f", [param("a", "in", type)], "s"),
+        [value("1")],
+        PG,
+      )[0];
     for (const type of [
       '"My Type"',
       'public."My Type"',
@@ -167,6 +171,18 @@ describe("buildRoutineCall on PostgreSQL", () => {
       const fn = details("function", "f", [param("a", "in", type)], "s");
       refused(() => buildRoutineCall(fn, [value("1")], PG));
     }
+  });
+
+  test("keeps VARIADIC on a named variadic argument after a default", () => {
+    const fn = details(
+      "function",
+      "f",
+      [param("a", "in", "integer", "0"), param("rest", "variadic", "integer[]")],
+      "s",
+    );
+    expect(buildRoutineCall(fn, [DEFAULT, value("{1,2}")], PG)).toEqual([
+      `SELECT "s"."f"(VARIADIC "rest" => '{1,2}'::integer[]) AS result`,
+    ]);
   });
 
   test("uses named notation after the first default", () => {

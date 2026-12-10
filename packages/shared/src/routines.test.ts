@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_SCRIPT_BYTES } from "./query.ts";
 import {
   definitionOpRequestSchema,
   M5_LIMITS,
@@ -53,10 +54,34 @@ test("values over 64 KB are rejected", () => {
     runId: crypto.randomUUID(),
     tab: crypto.randomUUID(),
     maxRows: 1000,
+    statements: ["SELECT f(NULL)"],
   };
   expect(routineRunRequestSchema.safeParse(request).success).toBe(true);
   const many = Array.from({ length: M5_LIMITS.params + 1 }, () => ({ kind: "default" }));
   expect(routineRunRequestSchema.safeParse({ ...request, values: many }).success).toBe(false);
+});
+
+test("a run carries the statements shown, within bounds", () => {
+  const request = {
+    routine: { schema: null, kind: "procedure", name: "p", args: null },
+    values: [],
+    runId: crypto.randomUUID(),
+    tab: crypto.randomUUID(),
+    maxRows: 1000,
+    statements: ["CALL p()"],
+  };
+  const parse = (value: object) => routineRunRequestSchema.safeParse({ ...request, ...value });
+  expect(parse({}).success).toBe(true);
+  const { statements: _, ...without } = request;
+  expect(routineRunRequestSchema.safeParse(without).success).toBe(false);
+  expect(parse({ statements: [] }).success).toBe(false);
+  const most = Array.from({ length: M5_LIMITS.params + 2 }, () => "SELECT 1");
+  expect(parse({ statements: most }).success).toBe(true);
+  expect(parse({ statements: [...most, "SELECT 1"] }).success).toBe(false);
+  expect<number>(M5_LIMITS.runBytes).toBe(MAX_SCRIPT_BYTES);
+  // Every value doubled by quoting still fits; anything past the script cap doesn't.
+  expect(parse({ statements: ["x".repeat(MAX_SCRIPT_BYTES)] }).success).toBe(true);
+  expect(parse({ statements: ["x".repeat(MAX_SCRIPT_BYTES), "y"] }).success).toBe(false);
 });
 
 test("routineLabel shows arguments only when present", () => {

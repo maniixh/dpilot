@@ -380,8 +380,15 @@ function checkPlace(parts: string[], dialect: Dialect, expect: DefinitionExpecta
   return name;
 }
 
-const sameName = (dialect: Dialect, a: string, b: string) =>
-  dialect === "mysql" ? a.toLowerCase() === b.toLowerCase() : a === b;
+/**
+ * MySQL routine names are case-insensitive. View names follow the table rules, which depend on
+ * `lower_case_table_names`, so they are compared exactly: with it at 0, `orders` and `Orders`
+ * are two views.
+ */
+const sameName = (dialect: Dialect, kind: DefinitionKind, a: string, b: string) =>
+  dialect === "mysql" && (kind === "procedure" || kind === "function")
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b;
 
 /**
  * MySQL runs the content of an executable comment (slash-star-bang) only when the server
@@ -499,7 +506,7 @@ export function checkDefinition(
   if (first === undefined || last === undefined) throw invalid("Write the definition first.");
   const header = parseHeader(tokens, dialect, expect.kind);
   const name = checkPlace(parseName(tokens, header.next, dialect), dialect, expect);
-  if (expect.same !== null && !sameName(dialect, name, expect.same.name)) {
+  if (expect.same !== null && !sameName(dialect, expect.kind, name, expect.same.name)) {
     throw invalid(
       `The definition names ${name}, but this is ${expect.same.name}. Create it as new, then drop the old one.`,
     );

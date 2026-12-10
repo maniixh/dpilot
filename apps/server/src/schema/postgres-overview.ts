@@ -23,20 +23,22 @@ import {
 } from "./postgres-schema.ts";
 
 const RELKINDS = "('r', 'p', 'v', 'm')";
+// Partitions are reached through their parent, so the overview leaves them out.
+const LISTED = `c.relkind IN ${RELKINDS} AND NOT c.relispartition`;
 
 // Every read covers the whole schema: the number of queries never depends on its size.
 const COUNTS_SQL = `SELECT current_setting('server_version') AS version,
   (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = $1 AND c.relkind IN ${RELKINDS}) AS tables,
+    WHERE n.nspname = $1 AND ${LISTED}) AS tables,
   (SELECT count(*)::int FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = $1 AND c.relkind IN ${RELKINDS} AND a.attnum > 0
+    WHERE n.nspname = $1 AND ${LISTED} AND a.attnum > 0
     AND NOT a.attisdropped) AS columns`;
 const TABLES_SQL = `SELECT c.relname::text AS name, c.relkind::text AS kind,
   obj_description(c.oid, 'pg_class') AS comment
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = $1 AND c.relkind IN ${RELKINDS}
+  WHERE n.nspname = $1 AND ${LISTED}
   ORDER BY c.relname`;
 const PRIMARY_KEYS_SQL = `SELECT c.relname::text AS relation, con.conname::text AS name,
   k.ord::int AS ord, a.attname::text AS "column"
@@ -45,7 +47,7 @@ const PRIMARY_KEYS_SQL = `SELECT c.relname::text AS relation, con.conname::text 
   JOIN pg_namespace n ON n.oid = c.relnamespace
   CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
   JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
-  WHERE n.nspname = $1 AND con.contype = 'p'
+  WHERE n.nspname = $1 AND con.contype = 'p' AND NOT c.relispartition
   ORDER BY c.relname, k.ord`;
 const VIEWS_SQL = `SELECT c.relname::text AS name, c.relkind::text AS kind,
   c.reloptions::text[] AS options, pg_get_viewdef(c.oid, true) AS definition
@@ -97,12 +99,14 @@ const routineRow = z.object({
 function shared() {
   return {
     columnsSql: `${COLUMNS_SELECT}
-  WHERE n.nspname = $1 AND c.relkind IN ${RELKINDS} AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = $1 AND ${LISTED} AND a.attnum > 0 AND NOT a.attisdropped
   ORDER BY c.relname, a.attnum`,
     indexesSql: `${INDEXES_SELECT}
-  WHERE n.nspname = $1 AND NOT i.indisprimary
+  WHERE n.nspname = $1 AND NOT c.relispartition AND NOT i.indisprimary
   ORDER BY c.relname, ic.relname, k.ord`,
-    foreignKeysSql: `${FOREIGN_KEY_SELECT} AND fn.nspname = $1
+    // Only the FKs users declared: not the clones PostgreSQL adds for partitions (PG 12+).
+    foreignKeysSql: `${FOREIGN_KEY_SELECT} AND fn.nspname = $1 AND con.conparentid = 0
+  AND NOT fc.relispartition
   ORDER BY fc.relname, con.conname, k.ord`,
     columnRow: columnRow.extend({ relation: textish }),
     indexRow: indexRow.extend({ relation: textish }),

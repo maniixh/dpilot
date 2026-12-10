@@ -112,7 +112,14 @@ test("posts statement, run, refresh, preview and apply to the service", async ()
   const { calls, post } = recording();
   const statement = await post("/routine/statement", { routine, values: [{ kind: "null" }] });
   expect(await statement.json()).toEqual({ statements: ["SELECT 1"] });
-  const run = { routine, values: [], runId: RUN_ID, tab: TAB, maxRows: 100 };
+  const run = {
+    routine,
+    values: [],
+    runId: RUN_ID,
+    tab: TAB,
+    maxRows: 100,
+    statements: ["SELECT 1"],
+  };
   expect(await (await post("/routine/run", run)).json()).toEqual(RUN);
   const refresh = {
     ref: { schema: "public", table: "mv" },
@@ -140,10 +147,22 @@ test("maps service errors to their status codes", async () => {
   expect(await response.json()).toEqual({ error: "stale_design", message: "The view changed." });
 
   const readOnly = recording(new DataError("read_only", "This connection is read-only."));
-  const run = { routine, values: [], runId: RUN_ID, tab: TAB, maxRows: 100 };
+  const run = {
+    routine,
+    values: [],
+    runId: RUN_ID,
+    tab: TAB,
+    maxRows: 100,
+    statements: ["SELECT 1"],
+  };
   const refused = await readOnly.post("/routine/run", run);
   expect(refused.status).toBe(403);
   expect(await refused.json()).toMatchObject({ error: "read_only" });
+
+  const changed = recording(new SchemaError("stale_design", "This routine changed."));
+  expect((await changed.post("/routine/run", run)).status).toBe(409);
+  const { statements: _, ...unshown } = run;
+  expect((await changed.post("/routine/run", unshown)).status).toBe(400);
 
   const missing = recording(new SchemaError("not_found", "No such routine."));
   expect((await missing.get("/routine?kind=function&name=f")).status).toBe(404);

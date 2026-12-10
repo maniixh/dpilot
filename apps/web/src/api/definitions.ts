@@ -204,6 +204,9 @@ export function useRoutineRun(target: string, db: string) {
     mutationFn: (request: RoutineRunRequest) => definitionRequests.routineRun(target, db, request),
     // Not awaited: the results show at once while the caches refetch.
     onSuccess: () => void refreshDatabase(client, target, db),
+    // The routine's details and statement sit under the database's data key, so after a 409
+    // stale_design (the routine changed since its statement was shown) the form shows the
+    // routine as it is now and the statement a new run would send.
     onError: () => void client.invalidateQueries({ queryKey: dataKeys.db(target, db) }),
   });
 }

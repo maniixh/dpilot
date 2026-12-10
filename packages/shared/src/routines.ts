@@ -8,6 +8,8 @@ export const M5_LIMITS = {
   definitionBytes: 1_048_576,
   valueBytes: 65_536,
   params: 100,
+  /** The statements a run sends: M3's script cap (`MAX_SCRIPT_BYTES`, a circular import). */
+  runBytes: 16_777_216,
   erdFocusAbove: 80,
   erdShowAllMax: 400,
   nodeColumns: 30,
@@ -148,6 +150,20 @@ export const routineRunRequestSchema = routineStatementRequestSchema
     runId: z.uuid(),
     tab: z.uuid(),
     maxRows: z.number().int().min(1).max(10_000),
+    /**
+     * The statements the form showed. The server rebuilds them and refuses the run if they
+     * differ, so what runs is what was shown. A MySQL procedure sets each INOUT value, calls,
+     * then selects the OUT values: at most one statement per value plus two.
+     */
+    statements: z
+      .array(z.string())
+      .min(1)
+      .max(M5_LIMITS.params + 2)
+      .refine(
+        (statements) =>
+          statements.reduce((total, text) => total + byteLength(text), 0) <= M5_LIMITS.runBytes,
+        { message: "The statements are too long" },
+      ),
   })
   .strict();
 export type RoutineRunRequest = z.infer<typeof routineRunRequestSchema>;

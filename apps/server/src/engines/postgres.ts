@@ -19,7 +19,8 @@ const SCHEMAS_SQL = `SELECT nspname AS name FROM pg_namespace
   ORDER BY nspname`;
 const RELATIONS_SQL = `SELECT c.relname AS name, c.relkind::text AS kind
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm') ORDER BY c.relname`;
+  WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm') AND NOT c.relispartition
+  ORDER BY c.relname`;
 const ROUTINES_SQL = `SELECT p.proname AS name, p.prokind::text AS kind,
     pg_get_function_identity_arguments(p.oid) AS args,
     p.prorettype = 'trigger'::regtype AS trigger

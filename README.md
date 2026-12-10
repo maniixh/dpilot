@@ -10,6 +10,10 @@ containers (MySQL, MariaDB, PostgreSQL and more) and work with their schemas and
 > MariaDB and PostgreSQL containers, browses and edits their data, runs SQL, designs schemas,
 > draws ER diagrams, and reads, runs and edits views and routines. Import/export and admin
 > tools arrive in later milestones.
+>
+> Still to do for M5 on the development machine: the browser checks of the ER diagram and the
+> print preview, the final integration test run (Docker was down), and a Biome lint run
+> (blocked by Windows Smart App Control).
 
 ## What you can do
 

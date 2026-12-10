@@ -103,6 +103,10 @@ function readCache<T>(now: () => number) {
 const READ_ONLY_MESSAGE = "This connection is read-only, so its structure can't be changed.";
 const REFRESH_MAX_ROWS = 1000;
 const ONLY_POSTGRES = "Only PostgreSQL has materialized views.";
+const MANAGED_TRIGGER_MESSAGE =
+  "Dpilot manages this function for a trigger. Change it from the table's Triggers tab.";
+const STALE_RUN_MESSAGE =
+  "This routine changed since the statement was shown. Review it and run again.";
 
 const LABELS: Record<DefinitionKind, string> = {
   view: "view",
@@ -243,14 +247,19 @@ async function plan(
   if (op !== "create") {
     if (request.name === null) throw invalid(`Choose the ${label}.`);
     name = request.name;
+    let routine: RoutineDetails | null = null;
     if (isRoutine(kind) && dialect === "postgres") {
       const ref = { schema, kind, name, args: request.args };
       args = (await catalogRoutine(adapter, engine, db, ref, false)).args;
+      // The routine screen and editor offer no Edit or Drop for these; the server agrees.
+      routine = await adapter.routine(db, { schema, kind, name, args });
+      if (routine.managedTrigger) throw invalid(MANAGED_TRIGGER_MESSAGE);
     } else if (request.args !== null) {
       throw invalid("MySQL routines have no argument list.");
     }
     if (op === "replace" || request.version !== null) {
-      const current = await currentVersion(adapter, db, kind, { schema, name, args });
+      const current =
+        routine?.version ?? (await currentVersion(adapter, db, kind, { schema, name, args }));
       if (current !== request.version) {
         throw new SchemaError(
           "stale_design",
@@ -345,13 +354,29 @@ export function createDefinitionsService(
       }),
 
     async routineRun(target, db, request) {
-      const sql = await host.schema(target, async (adapter, ctx, engine) => {
-        const { sql: script } = await routineCall(adapter, engine, db, request);
+      const { sql, writes } = await host.schema(target, async (adapter, ctx, engine) => {
+        const { statements, sql: script } = await routineCall(adapter, engine, db, request);
+        // The values are sent, not the text: if the routine changed since the preview, the
+        // rebuilt statements differ from the ones shown, and the run is refused.
+        const shown = request.statements;
+        const same =
+          shown.length === statements.length && shown.every((text, i) => text === statements[i]);
+        if (!same) throw new SchemaError("stale_design", STALE_RUN_MESSAGE);
         refuseWrites(ctx, script, engine);
-        return script;
+        return { sql: script, writes: !ctx.readOnly };
       });
       const { runId, tab, maxRows } = request;
-      return query.run(target, { runId, sql, database: db, tab, maxRows, confirmed: true });
+      const run = await query.run(target, {
+        runId,
+        sql,
+        database: db,
+        tab,
+        maxRows,
+        confirmed: true,
+      });
+      // A procedure, or a function on a writable connection, may have changed the structure.
+      if (writes) host.invalidate(target, db);
+      return run;
     },
 
     async viewRefresh(target, db, request) {

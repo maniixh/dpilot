@@ -334,6 +334,57 @@ describe("overview", () => {
     expect(mysql.calls).toHaveLength(1);
   });
 
+  test("a partitioned table shows once, with its one foreign key", async () => {
+    // Two tables: `orders` is partitioned into orders_1 and orders_2, and `lines` references
+    // it. The catalog also holds the partitions and the FKs PostgreSQL clones onto them.
+    const fake = pgSchema(0);
+    const parts = ["orders_1", "orders_2"];
+    type Rows = Record<string, unknown>[];
+    // The filtered pattern is added last, so it wins when the query filters.
+    const respondBoth = (pattern: RegExp, filtered: RegExp, all: Rows, kept: Rows) => {
+      fake.respond(pattern, all);
+      fake.respond(filtered, kept);
+    };
+    respondBoth(
+      /current_setting\('server_version'\)/,
+      /server_version[\s\S]*NOT c\.relispartition[\s\S]*NOT c\.relispartition/,
+      [{ version: "17.2", tables: 4, columns: 4 }],
+      [{ version: "17.2", tables: 2, columns: 2 }],
+    );
+    const tableRows = [
+      { name: "lines", kind: "r", comment: null },
+      { name: "orders", kind: "p", comment: null },
+    ];
+    respondBoth(
+      /obj_description\(c\.oid, 'pg_class'\)/,
+      /obj_description\(c\.oid, 'pg_class'\)[\s\S]*NOT c\.relispartition/,
+      [...tableRows, ...parts.map((name) => ({ name, kind: "r", comment: null }))],
+      tableRows,
+    );
+    const columnRows = ["lines", "orders"].map((name) => pgColumn(name, "id"));
+    respondBoth(
+      /standard_conforming_strings/,
+      /standard_conforming_strings[\s\S]*NOT c\.relispartition/,
+      [...columnRows, ...parts.map((name) => pgColumn(name, "id"))],
+      columnRows,
+    );
+    const key = { ...pgForeignKey("lines", 1, "id", "id"), refTable: "orders" };
+    respondBoth(
+      /contype = 'f'/,
+      /contype = 'f'[\s\S]*con\.conparentid = 0/,
+      [key, ...parts.map((name) => ({ ...key, name: `lines_${name}_fk`, refTable: name }))],
+      [key],
+    );
+    const adapter = createPostgresSchemaAdapter(pgConfig, fake.factory, ctx);
+    const overview = await adapter.overview("app", "public");
+    expect(overview.tables.map((table) => table.name)).toEqual(["lines", "orders"]);
+    expect(overview.foreignKeys.map((fk) => [fk.name, fk.refTable])).toEqual([
+      ["lines_parent_fk", "orders"],
+    ]);
+    const indexSql = fake.calls.find((call) => /FROM pg_index i/.test(call.text))?.text ?? "";
+    expect(indexSql).toContain("NOT c.relispartition");
+  });
+
   test("routines summary omits bodies unless asked", async () => {
     const fake = new FakeSqlFactory();
     fake.respond(/pg_get_viewdef/, [

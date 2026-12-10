@@ -9,6 +9,7 @@ import {
   refreshStatement,
   rememberDraft,
   runnableStatement,
+  runRequest,
   setValue,
   validateDraft,
 } from "./run-model.ts";
@@ -173,7 +174,10 @@ describe("run model", () => {
       fetching: false,
       failed: false,
     };
-    expect(runnableStatement(mysqlProc, shown)).toBe("SET @a = 1;\nCALL p(@a)");
+    expect(runnableStatement(mysqlProc, shown)).toEqual({
+      sql: "SET @a = 1;\nCALL p(@a)",
+      statements: ["SET @a = 1", "CALL p(@a)"],
+    });
     // The form changed and the preview hasn't caught up.
     const edited = { values: [{ kind: "value" as const, text: "11" }] };
     expect(runnableStatement(mysqlProc, { ...shown, draft: edited })).toBeNull();
@@ -183,6 +187,29 @@ describe("run model", () => {
     expect(runnableStatement(mysqlProc, { ...shown, failed: true })).toBeNull();
     const bad = { values: [{ kind: "value" as const, text: "ten" }] };
     expect(runnableStatement(mysqlProc, { ...shown, draft: bad, settled: bad })).toBeNull();
+  });
+
+  test("a run sends the statements shown with the values they were built from", () => {
+    const draft = { values: [{ kind: "value" as const, text: "10" }] };
+    const shown = {
+      draft,
+      settled: draft,
+      statements: ["SET @a = 1", "CALL p(@a)"],
+      placeholder: false,
+      fetching: false,
+      failed: false,
+    };
+    const ids = { runId: "r", tab: "t" };
+    // The server rebuilds these and answers 409 stale_design if the routine changed since.
+    expect(runRequest(mysqlProc, shown, 500, ids)).toEqual({
+      routine: mysqlProc.ref,
+      values: draft.values,
+      statements: ["SET @a = 1", "CALL p(@a)"],
+      maxRows: 500,
+      runId: "r",
+      tab: "t",
+    });
+    expect(runRequest(mysqlProc, { ...shown, fetching: true }, 500, ids)).toBeNull();
   });
 
   test("refreshStatement quotes the view and adds CONCURRENTLY when asked", () => {

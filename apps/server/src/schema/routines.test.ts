@@ -125,7 +125,7 @@ describe("PostgreSQL routines", () => {
     expect((await adapter.routine("app", ref)).returnColumns).toBeNull();
   });
 
-  test("marks Dpilot trigger functions managed and other trigger functions as trigger", async () => {
+  test("marks Dpilot trigger functions managed and other trigger functions trigger", async () => {
     const fake = new FakeSqlFactory();
     const adapter = createPostgresSchemaAdapter(pgConfig, fake.factory, ctx);
     const read = (name: string, comment: string | null) => {

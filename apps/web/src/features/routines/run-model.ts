@@ -3,6 +3,7 @@ import {
   type RoutineDetails,
   type RoutineParam,
   type RoutineRef,
+  type RoutineRunRequest,
   type RoutineValue,
   routineValueSchema,
   type TableRef,
@@ -204,12 +205,32 @@ export interface PreviewState {
  * The script Run may send: only the statement on screen, and only once it was built from what
  * the form holds now. Null while the preview is catching up, failed or invalid.
  */
-export function runnableStatement(details: RoutineDetails, preview: PreviewState): string | null {
+export function runnableStatement(
+  details: RoutineDetails,
+  preview: PreviewState,
+): { sql: string; statements: string[] } | null {
   const { draft, settled, statements } = preview;
   if (settled !== draft || statements === undefined) return null;
   if (preview.placeholder || preview.fetching || preview.failed) return null;
   if (validateDraft(details, settled) !== null) return null;
-  return statements.join(";\n");
+  return { sql: statements.join(";\n"), statements };
+}
+
+/**
+ * The run of the statements on screen: the values they were built from, and the statements
+ * themselves. The server rebuilds them and answers 409 `stale_design` if they differ, so a
+ * routine replaced since the preview never runs a statement nobody saw.
+ */
+export function runRequest(
+  details: RoutineDetails,
+  preview: PreviewState,
+  maxRows: number,
+  ids: { runId: string; tab: string },
+): RoutineRunRequest | null {
+  const runnable = runnableStatement(details, preview);
+  if (runnable === null) return null;
+  const { statements } = runnable;
+  return { routine: details.ref, values: preview.settled.values, statements, maxRows, ...ids };
 }
 
 /** Just the storage calls drafts need, so tests can pass a map. */

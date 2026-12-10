@@ -17,11 +17,13 @@ import {
   type InputKind,
   inputKind,
   inputParams,
+  type PreviewState,
   paramLabel,
   type RunDraft,
   recallDraft,
   rememberDraft,
   runnableStatement,
+  runRequest,
   setValue,
   validateDraft,
 } from "./run-model.ts";
@@ -85,14 +87,15 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
   const statement = useRoutineStatement(target, db, request);
   const sql = request === null ? null : (statement.data?.statements.join(";\n") ?? null);
   // Run sends only the statement on screen, so it waits until that matches the form.
-  const runnable = runnableStatement(details, {
+  const preview: PreviewState = {
     draft,
     settled,
     statements: request === null ? undefined : statement.data?.statements,
     placeholder: statement.isPlaceholderData,
     fetching: statement.isFetching,
     failed: statement.isError,
-  });
+  };
+  const runnable = runnableStatement(details, preview);
   const canRun = runnable !== null && !refused && !screen.busy;
   const inputs = inputParams(details);
 
@@ -111,11 +114,13 @@ export function RunForm({ target, db, dialect, details, readOnly }: RunFormProps
 
   function start() {
     if (runnable === null || refused || screen.busy) return;
-    // The values the shown statement was built from, sent with it.
-    const values = settled.values;
-    screen.start(runnable, (ids) =>
-      run.mutateAsync({ routine: details.ref, values, maxRows: MAX_ROWS, ...ids }),
-    );
+    // The shown statements go with their values. If the routine changed since, the server
+    // answers 409 and the run hook refetches the routine and its statement.
+    screen.start(runnable.sql, async (ids) => {
+      const body = runRequest(details, preview, MAX_ROWS, ids);
+      if (body === null) throw new Error("The statement changed. Review it and run again.");
+      return run.mutateAsync(body);
+    });
   }
 
   let next = 0;
