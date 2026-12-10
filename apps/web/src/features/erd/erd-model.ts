@@ -22,6 +22,8 @@ export interface ErdEdge {
   to: string;
   /** Every column pair, as `from → to`. */
   label: string;
+  /** The FK's own columns, where the edge leaves its table. */
+  columns: string[];
   /** A self-reference, drawn as a loop. */
   self: boolean;
 }
@@ -141,6 +143,7 @@ export function buildGraph(overview: SchemaOverview, options: GraphOptions): Erd
       label: key.columns
         .map((column, i) => `${column} → ${key.refColumns[i] ?? "?"}`)
         .join(", "),
+      columns: key.columns,
       self: from === to,
     });
   }

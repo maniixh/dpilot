@@ -136,6 +136,11 @@ export function editDefinitionHref(
   return path + searchOf([["args", args]]);
 }
 
+/** The ER diagram of a MySQL database or a PostgreSQL schema. */
+export function erdHref(target: string, db: string, schema: string | null): string {
+  return `${scopeHref(target, db, schema)}/erd`;
+}
+
 export type ExplorerPath =
   | { kind: "target"; target: string }
   | { kind: "database"; target: string; db: string }
@@ -143,6 +148,7 @@ export type ExplorerPath =
   | { kind: "view"; target: string; db: string; schema: string | null; name: string }
   | { kind: "routine"; target: string; db: string; ref: RoutineRef }
   | { kind: "new-table"; target: string; db: string; schema: string | null }
+  | { kind: "erd"; target: string; db: string; schema: string | null }
   | {
       kind: "definition-new";
       target: string;
@@ -170,6 +176,7 @@ const SCOPE = String.raw`^\/c\/([^/]+)\/db\/([^/]+)(?:\/schema\/([^/]+))?`;
 const VIEW_PATH = new RegExp(String.raw`${SCOPE}\/view\/([^/]+)\/?$`);
 const ROUTINE_PATH = new RegExp(String.raw`${SCOPE}\/routine\/([^/]+)\/([^/]+)\/?$`);
 const NEW_DEFINITION_PATH = new RegExp(String.raw`${SCOPE}\/definition\/new\/([^/]+)\/?$`);
+const ERD_PATH = new RegExp(String.raw`${SCOPE}\/erd\/?$`);
 const EDIT_DEFINITION_PATH = new RegExp(
   String.raw`${SCOPE}\/definition\/edit\/([^/]+)\/([^/]+)\/?$`,
 );
@@ -199,7 +206,7 @@ function isDefinitionKind(value: string): value is DefinitionKind {
   return DEFINITION_KINDS.some((kind) => kind === value);
 }
 
-/** Paths under a database that can be scoped to a schema: views, routines and definitions. */
+/** Paths under a database that can be scoped to a schema: definitions and the diagram. */
 function parseScopedPath(rawPath: string, search: URLSearchParams): ExplorerPath | null {
   const args = search.get("args");
   const view = VIEW_PATH.exec(rawPath);
@@ -220,6 +227,12 @@ function parseScopedPath(rawPath: string, search: URLSearchParams): ExplorerPath
     const [target, db, schema, kind] = decodeGroups(created) ?? [];
     if (target == null || db == null || kind == null || !isDefinitionKind(kind)) return null;
     return { kind: "definition-new", target, db, schema: schema ?? null, definitionKind: kind };
+  }
+  const erd = ERD_PATH.exec(rawPath);
+  if (erd !== null) {
+    const [target, db, schema] = decodeGroups(erd) ?? [];
+    if (target == null || db == null) return null;
+    return { kind: "erd", target, db, schema: schema ?? null };
   }
   const edited = EDIT_DEFINITION_PATH.exec(rawPath);
   if (edited !== null) {

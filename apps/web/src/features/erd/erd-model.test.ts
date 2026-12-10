@@ -108,6 +108,7 @@ describe("erd model", () => {
     );
     const [edge] = buildGraph(composite, ALL).edges;
     expect(edge?.label).toBe("order_id → id, region → region");
+    expect(edge?.columns).toEqual(["order_id", "region"]);
   });
 
   test("draws a self-reference as a loop", () => {
@@ -123,6 +124,7 @@ describe("erd model", () => {
         from: "public.staff",
         to: "public.staff",
         label: "manager_id → id",
+        columns: ["manager_id"],
         self: true,
       },
     ]);

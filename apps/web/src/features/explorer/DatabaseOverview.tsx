@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { useObjects, useSchemas } from "../../api/explorer.ts";
 import { buttonClass } from "../../ui/button.ts";
 import { OBJECT_GROUPS, objectEntries } from "./object-entries.ts";
-import { editorHref, targetHref } from "./paths.ts";
+import { editorHref, erdHref, targetHref } from "./paths.ts";
 import { ErrorLine, OverviewHeader, useTarget } from "./ServerOverview.tsx";
 
 const GROUP_HEADING =
@@ -21,9 +21,16 @@ export function DatabaseOverview({ target, db }: { target: string; db: string })
         subline={summary === undefined ? label : `${getEngine(summary.engine).label} on ${label}`}
         back={{ href: targetHref(target), label: `Back to ${label}` }}
       >
-        <Link href={editorHref(target, db)} className={`${buttonClass.secondary} mt-6`}>
-          Open SQL editor
-        </Link>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Link href={editorHref(target, db)} className={buttonClass.secondary}>
+            Open SQL editor
+          </Link>
+          {summary !== undefined && summary.engine !== "postgres" && (
+            <Link href={erdHref(target, db, null)} className={buttonClass.secondary}>
+              Diagram
+            </Link>
+          )}
+        </div>
       </OverviewHeader>
       {state.status === "loading" ? (
         <p className="text-slate">Loading…</p>
@@ -60,9 +67,14 @@ function Schemas({ target, db }: { target: string; db: string }) {
     <div className="flex flex-col gap-12">
       {schemas.data.map((schema) => (
         <section key={schema.name} aria-label={`Schema ${schema.name}`}>
-          <h2 className="mb-4 font-mono text-2xl font-semibold tracking-tight break-all">
-            {schema.name}
-          </h2>
+          <div className="mb-4 flex flex-wrap items-baseline gap-x-4">
+            <h2 className="font-mono text-2xl font-semibold tracking-tight break-all">
+              {schema.name}
+            </h2>
+            <Link href={erdHref(target, db, schema.name)} className={buttonClass.quiet}>
+              Diagram
+            </Link>
+          </div>
           <Objects target={target} db={db} schema={schema.name} />
         </section>
       ))}

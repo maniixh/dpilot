@@ -28,6 +28,10 @@ const DefinitionEditorScreen = lazy(() =>
     default: module.DefinitionEditorScreen,
   })),
 );
+// React Flow and ELK are loaded only on the diagram route.
+const ErdScreen = lazy(() =>
+  import("./features/erd/ErdScreen.tsx").then((module) => ({ default: module.ErdScreen })),
+);
 const EditorScreen = lazy(() =>
   import("./features/sql/EditorScreen.tsx").then((module) => ({ default: module.EditorScreen })),
 );
@@ -60,6 +64,7 @@ export function App() {
       route?.kind === "definition-new" ||
       route?.kind === "definition-edit" ||
       route?.kind === "editor" ||
+      route?.kind === "erd" ||
       route?.kind === "new-table");
   const width = fullWidth ? "max-w-none" : appView ? "max-w-7xl" : "max-w-5xl";
 
@@ -191,6 +196,17 @@ function ExplorerScreen() {
           db={path.db}
           schema={path.schema}
         />
+      );
+    case "erd":
+      return (
+        <Suspense fallback={<p className="text-slate">Loading…</p>}>
+          <ErdScreen
+            key={JSON.stringify([path.target, path.db, path.schema])}
+            target={path.target}
+            db={path.db}
+            schema={path.schema}
+          />
+        </Suspense>
       );
     case "editor":
       return (

@@ -39,6 +39,7 @@ import {
   databaseHref,
   editDefinitionHref,
   editorHref,
+  erdHref,
   newDefinitionHref,
   newTableHref,
   targetHref,
@@ -324,17 +325,28 @@ function newDefinitionItems(
   }));
 }
 
+function diagramItem(target: string, db: string, schema: string | null): RowMenuItem {
+  return {
+    label: "Diagram",
+    render: (close) => <GoTo href={erdHref(target, db, schema)} onDone={close} />,
+  };
+}
+
+/** MySQL's diagram is per database; PostgreSQL's is per schema, in the schema menu. */
 function databaseMenu(
   target: string,
   engine: EngineId,
   db: string,
   kinds: readonly NewDefinitionKind[],
-): { subject: string; items: RowMenuItem[] } {
+  editable: boolean,
+): { subject: string; items: RowMenuItem[] } | undefined {
   const dialect = dialectOf(engine);
   const flow = (action: DatabaseAction) => (close: () => void) => (
     <DatabaseOpFlow target={target} dialect={dialect} db={db} action={action} onClose={close} />
   );
   const items: RowMenuItem[] = [];
+  if (dialect === "mysql") items.push(diagramItem(target, db, null));
+  if (!editable) return items.length === 0 ? undefined : { subject: db, items };
   if (dialect === "mysql") {
     items.push({
       label: "New table",
@@ -379,7 +391,7 @@ function DatabaseNode({
       href={db.browsable ? databaseHref(target, db.name) : undefined}
       expandable={db.browsable}
       hint={db.browsable ? undefined : "Can't open"}
-      menu={editable ? databaseMenu(target, engine, db.name, kinds) : undefined}
+      menu={db.browsable ? databaseMenu(target, engine, db.name, kinds, editable) : undefined}
     >
       <TreeNode
         id={nodeId([target, "db", db.name, "query"])}
@@ -420,7 +432,7 @@ function Schemas({
               id={nodeId([target, "db", db, "schema", schema.name])}
               label={schema.name}
               expandable
-              menu={readOnly ? undefined : schemaMenu(target, db, schema.name, kinds)}
+              menu={schemaMenu(target, db, schema.name, kinds, readOnly)}
             >
               <Objects
                 target={target}
@@ -442,13 +454,17 @@ function schemaMenu(
   db: string,
   schema: string,
   kinds: readonly NewDefinitionKind[],
-) {
+  readOnly: boolean,
+): { subject: string; items: RowMenuItem[] } {
   const flow = (action: SchemaAction) => (close: () => void) => (
     <SchemaOpFlow target={target} db={db} schema={schema} action={action} onClose={close} />
   );
+  const diagram = diagramItem(target, db, schema);
+  if (readOnly) return { subject: schema, items: [diagram] };
   return {
     subject: schema,
     items: [
+      diagram,
       {
         label: "New table",
         render: (close: () => void) => (
