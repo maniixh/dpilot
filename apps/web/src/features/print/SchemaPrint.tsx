@@ -396,14 +396,26 @@ function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono break-all">{children}</span>;
 }
 
+/** Each name with a key that stays unique when a name repeats, and whether it comes first. */
+function keyedNames(names: readonly string[]): { key: string; name: string; first: boolean }[] {
+  const seen = new Map<string, number>();
+  const keyed: { key: string; name: string; first: boolean }[] = [];
+  for (const name of names) {
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    keyed.push({ key: `${name}#${count}`, name, first: keyed.length === 0 });
+  }
+  return keyed;
+}
+
 function Columns({ names }: { names: readonly string[] }) {
   return (
     <span>
       (
-      {names.map((name, i) => (
-        <span key={`${i}:${name}`}>
-          {i > 0 && ", "}
-          <Mono>{name}</Mono>
+      {keyedNames(names).map((item) => (
+        <span key={item.key}>
+          {!item.first && ", "}
+          <Mono>{item.name}</Mono>
         </span>
       ))}
       )
